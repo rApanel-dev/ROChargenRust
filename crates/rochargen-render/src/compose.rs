@@ -664,7 +664,9 @@ fn bounds(p: &Placed) -> (f32, f32, f32, f32) {
 }
 
 /// Dibuja varios fotogramas en un lienzo común. Con [`Canvas::Crop`] el
-/// lienzo abarca el contenido de todos los fotogramas.
+/// lienzo se ajusta a los píxeles visibles de todos los fotogramas (con un
+/// píxel de margen): los sprites del cliente traen márgenes transparentes y,
+/// sin esto, la figura quedaría chica dentro de una caja vacía.
 fn draw_all(sets: &[Vec<Placed>], canvas: Canvas) -> Vec<Image> {
     let (ox, oy, width, height) = match canvas {
         Canvas::Fixed {
@@ -692,8 +694,59 @@ fn draw_all(sets: &[Vec<Placed>], canvas: Canvas) -> Vec<Image> {
             }
         }
     };
-    sets.iter()
+    let images: Vec<Image> = sets
+        .iter()
         .map(|layers| draw(layers, ox, oy, width, height))
+        .collect();
+    match canvas {
+        Canvas::Crop => trim(images),
+        Canvas::Fixed { .. } => images,
+    }
+}
+
+/// Recorta todas las imágenes (del mismo tamaño) al rectángulo de píxeles
+/// visibles de todas ellas, con un píxel de margen.
+fn trim(images: Vec<Image>) -> Vec<Image> {
+    let Some(first) = images.first() else {
+        return images;
+    };
+    let (w, h) = (first.width, first.height);
+    let mut b: Option<(u32, u32, u32, u32)> = None;
+    for img in &images {
+        for y in 0..h {
+            for x in 0..w {
+                if img.pixels[((y * w + x) * 4 + 3) as usize] > 0 {
+                    b = Some(match b {
+                        None => (x, y, x, y),
+                        Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+                    });
+                }
+            }
+        }
+    }
+    let Some((x0, y0, x1, y1)) = b else {
+        return images; // nada visible: se deja como está
+    };
+    let (x0, y0) = (x0.saturating_sub(1), y0.saturating_sub(1));
+    let (x1, y1) = ((x1 + 1).min(w - 1), (y1 + 1).min(h - 1));
+    if (x0, y0, x1, y1) == (0, 0, w - 1, h - 1) {
+        return images;
+    }
+    let (nw, nh) = (x1 - x0 + 1, y1 - y0 + 1);
+    images
+        .into_iter()
+        .map(|img| {
+            let mut pixels = Vec::with_capacity((nw * nh * 4) as usize);
+            for y in y0..=y1 {
+                let start = ((y * w + x0) * 4) as usize;
+                pixels.extend_from_slice(&img.pixels[start..start + (nw * 4) as usize]);
+            }
+            Image {
+                width: nw,
+                height: nh,
+                pixels,
+            }
+        })
         .collect()
 }
 
@@ -1354,5 +1407,41 @@ mod tests {
             (4, 4),
             "recortada a la cabeza (2×2 + margen)"
         );
+    }
+
+    #[test]
+    fn el_recorte_quita_los_margenes_transparentes_del_sprite() {
+        // Cuerpo de 6×6 con solo el centro de 2×2 visible (índice 0 = transparente).
+        let mut cuerpo = b"SP".to_vec();
+        cuerpo.extend_from_slice(&[1, 1]);
+        cuerpo.extend_from_slice(&1u16.to_le_bytes());
+        cuerpo.extend_from_slice(&6u16.to_le_bytes());
+        cuerpo.extend_from_slice(&6u16.to_le_bytes());
+        for y in 0..6 {
+            for x in 0..6 {
+                cuerpo.push(u8::from((2..4).contains(&x) && (2..4).contains(&y)));
+            }
+        }
+        let mut pal = vec![0u8; 1024];
+        pal[4..7].copy_from_slice(&ROJO);
+        cuerpo.extend_from_slice(&pal);
+
+        let mut files = base((0, -10)); // cabeza encima del cuerpo, sin sobresalir
+        files[0].1 = cuerpo;
+        let g = generador(files);
+        let img = g
+            .render(&Appearance {
+                action: action::STAND,
+                ..Appearance::default()
+            })
+            .unwrap();
+        // 2×2 visibles + 1 píxel de margen por lado (antes: 6×6 + margen = 8×8).
+        assert_eq!((img.width, img.height), (4, 4));
+        assert!(tiene(&img, ROJO) || tiene(&img, AZUL));
+        // Con lienzo fijo no se recorta.
+        let fijo = g
+            .render_on(&Appearance::default(), Canvas::fixed(20, 20))
+            .unwrap();
+        assert_eq!((fijo.width, fijo.height), (20, 20));
     }
 }
