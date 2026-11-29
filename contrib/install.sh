@@ -153,7 +153,7 @@ if [ -z "$CLIENTE" ]; then
         install -d -m 755 "$CLIENTE_ESTANDAR"
         aviso "$(t 'No encontré ningún cliente del juego en este servidor.' 'No game client was found on this server.')"
         printf '  %s\n' \
-            "$(t "Sube una copia de tu cliente (el mismo, ya parcheado, con el que juegan) a:" "Upload a copy of your client (the same patched one players use) to:")" \
+            "$(t "Sube los datos actualizados de tu cliente (GRF y data/, como los tienen tus jugadores) a:" "Upload your client's up-to-date data (GRFs and data/, as your players have them) to:")" \
             "    $CLIENTE_ESTANDAR" \
             "$(t 'Basta con el DATA.INI, los GRF que nombra y la carpeta data/ si la usas.' 'The DATA.INI, the GRFs it lists and the data/ folder (if you use it) are enough.')" \
             "$(t 'Después vuelve a correr: sudo bash install.sh' 'Then run again: sudo bash install.sh')"

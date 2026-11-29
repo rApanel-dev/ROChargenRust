@@ -43,8 +43,11 @@ descargan los jugadores). Sube una copia a la carpeta estándar:
 (En una instancia con nombre, `/srv/rochargen/NOMBRE`.) Si la carpeta no
 existe, el instalador la crea y te avisa.
 
-**Qué subir:** el cliente **ya parcheado**, el mismo con el que juegan tus
-jugadores. Si no, las figuras no coinciden con el juego. No hace falta todo:
+**Qué subir:** los archivos de datos de tu cliente **actualizados**, es decir,
+los mismos GRF y la misma carpeta `data/` que tienen tus jugadores después de
+aplicar todas tus actualizaciones (las que reparte tu *patcher*). Si subes un
+cliente viejo, lo que agregaste después (accesorios, peinados, paletas) no
+aparecerá en las figuras. No hace falta todo:
 
 - El `DATA.INI`.
 - Los GRF que nombra el `DATA.INI` (por ejemplo, `data.grf`, `rdata.grf` y los
@@ -52,8 +55,9 @@ jugadores. Si no, las figuras no coinciden con el juego. No hace falta todo:
 - La carpeta `data/`, si tu cliente la usa (archivos sueltos, traducciones,
   tus paletas y peinados).
 
-No hacen falta el `.exe`, la música (`BGM`), `System`, `AI`, los videos ni los
-parches sin aplicar.
+No hace falta el `.exe` (el que compilas con NEMO o WARP): ROChargenRust no
+ejecuta el cliente, solo lee sus gráficos. Tampoco la música (`BGM`), `System`,
+`AI`, los videos ni los archivos de parche (`.gpf`, `.thor`) sin aplicar.
 
 **Cómo subirlo:** desde Windows, con WinSCP o FileZilla (SFTP); desde Linux,
 con `scp` o `rsync`. Después deja los permisos legibles para todos y corre el
