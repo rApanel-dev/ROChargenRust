@@ -13,6 +13,7 @@ use rochargen_formats::grf::{Grf, FLAG_DES, FLAG_MIXCRYPT};
 use rochargen_formats::pal::Palette;
 use rochargen_formats::spr::{Image, Sprite};
 use rochargen_formats::vfs::{sanitize, Client};
+use rochargen_render::{Appearance, Chargen, Sex};
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -45,6 +46,49 @@ enum Cmd {
     Act {
         #[command(subcommand)]
         cmd: ActCmd,
+    },
+    /// Revisa qué clases tienen sprite de cuerpo en el cliente.
+    Clases {
+        /// Carpeta del cliente (con DATA.INI).
+        cliente: PathBuf,
+    },
+    /// Dibuja un personaje completo y lo guarda como PNG.
+    Personaje {
+        salida: PathBuf,
+        /// Carpeta del cliente (con DATA.INI).
+        #[arg(long)]
+        cliente: PathBuf,
+        /// ID de clase de rAthena (0 = Novice, 4008 = Lord Knight…).
+        #[arg(long, default_value_t = 0)]
+        clase: u32,
+        /// Sexo: m o f.
+        #[arg(long, default_value = "m")]
+        sexo: String,
+        #[arg(long, default_value_t = 1)]
+        peinado: u32,
+        #[arg(long, default_value_t = 0)]
+        color_pelo: u32,
+        #[arg(long, default_value_t = 0)]
+        color_ropa: u32,
+        /// ID de vista del accesorio alto.
+        #[arg(long, default_value_t = 0)]
+        arriba: u32,
+        /// ID de vista del accesorio medio.
+        #[arg(long, default_value_t = 0)]
+        medio: u32,
+        /// ID de vista del accesorio bajo.
+        #[arg(long, default_value_t = 0)]
+        abajo: u32,
+        /// Acción: 0 parado, 1 caminando, 2 sentado.
+        #[arg(long, default_value_t = 0)]
+        accion: u32,
+        /// Dirección 0-7 (0 = de frente).
+        #[arg(long, default_value_t = 0)]
+        direccion: u8,
+        #[arg(long, default_value_t = 0)]
+        fotograma: u32,
+        #[arg(long, default_value_t = 1)]
+        escala: u32,
     },
 }
 
@@ -299,6 +343,81 @@ fn run(cli: Cli) -> Res<()> {
             if act.actions.len() > 16 {
                 println!("  …");
             }
+        }
+
+        Cmd::Clases { cliente } => {
+            let c = Client::open(&cliente)?;
+            let (mut si, mut no) = (0, Vec::new());
+            for (id, nombre, ingles) in rochargen_render::jobs::JOBS {
+                let m = format!("data\\sprite\\인간족\\몸통\\남\\{nombre}_남.spr");
+                let f = format!("data\\sprite\\인간족\\몸통\\여\\{nombre}_여.spr");
+                let (hm, hf) = (c.exists(&m), c.exists(&f));
+                if hm || hf {
+                    si += 1;
+                    println!(
+                        "  {id:>5} {ingles:<20} {nombre}  {}{}",
+                        if hm { "M" } else { "-" },
+                        if hf { "F" } else { "-" }
+                    );
+                } else {
+                    no.push(format!("{id} {ingles} ({nombre})"));
+                }
+            }
+            println!(
+                "— {si} clases con sprite; sin sprite: {}",
+                if no.is_empty() {
+                    "ninguna".into()
+                } else {
+                    no.join(", ")
+                }
+            );
+        }
+
+        Cmd::Personaje {
+            salida,
+            cliente,
+            clase,
+            sexo,
+            peinado,
+            color_pelo,
+            color_ropa,
+            arriba,
+            medio,
+            abajo,
+            accion,
+            direccion,
+            fotograma,
+            escala,
+        } => {
+            let sex = match sexo.to_ascii_lowercase().as_str() {
+                "m" | "h" | "male" => Sex::Male,
+                "f" | "female" => Sex::Female,
+                otro => return Err(format!("sexo «{otro}» inválido: usa m o f").into()),
+            };
+            let chargen = Chargen::new(Client::open(&cliente)?)?;
+            let img = chargen.render(&Appearance {
+                job: clase,
+                sex,
+                hair_style: peinado,
+                hair_color: color_pelo,
+                clothes_color: color_ropa,
+                head_top: arriba,
+                head_mid: medio,
+                head_bottom: abajo,
+                action: accion,
+                direction: direccion,
+                frame: fotograma,
+            })?;
+            let img = scale(&img, escala.clamp(1, 8));
+            save_png(&salida, &img)?;
+            println!(
+                "{} ({}×{}) · {} · {} accesorios en las tablas",
+                salida.display(),
+                img.width,
+                img.height,
+                rochargen_render::jobs::display_name(clase).unwrap_or("?"),
+                chargen.accessory_count()
+            );
         }
     }
     Ok(())

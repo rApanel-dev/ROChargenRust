@@ -7,6 +7,7 @@
 //! - [`act`]: animaciones (acciones, fotogramas, capas y puntos de anclaje).
 //! - [`pal`]: paletas de tinte (pelo y ropa).
 //! - [`imf`]: orden de capas cuerpo/cabeza por fotograma.
+//! - [`luatable`]: tablas de datos Lua del cliente (`.lub` en texto), sin ejecutar código.
 //!
 //! La librería no incluye ningún archivo del juego: lee los del cliente que le
 //! indiques. Todos los lectores validan tamaños y cantidades antes de reservar
@@ -17,6 +18,7 @@ pub mod des;
 pub mod error;
 pub mod grf;
 pub mod imf;
+pub mod luatable;
 pub mod pal;
 mod reader;
 pub mod spr;

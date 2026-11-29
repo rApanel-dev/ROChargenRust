@@ -6,8 +6,8 @@ evolución de la idea de **ROChargen**: recibe la apariencia de un personaje
 para mostrar en la web, como en los rankings, el perfil o la ficha de la cuenta
 de juego de [rApanel](https://github.com/rApanel-dev/rapanel).
 
-> Estado: **en desarrollo (fase 1 terminada)**. Ya lee los archivos del
-> cliente; la composición del personaje llega en la fase 2.
+> Estado: **en desarrollo (fase 2 en curso)**. Ya dibuja personajes
+> completos (cuerpo, cabeza, tintes y accesorios) desde el cliente real.
 
 ## Objetivos
 
@@ -38,9 +38,9 @@ evitar subirlas por error.
 
 | Pieza | Qué es |
 |---|---|
-| `rochargen-formats` | Librería: lee GRF, SPR, ACT, PAL e IMF. Sin red ni base de datos. |
+| `rochargen-formats` | Librería: lee GRF, SPR, ACT, PAL, IMF y las tablas Lua del cliente (sin ejecutar código). Sin red ni base de datos. |
 | `rochargen` (CLI) | Herramienta de consola para inspeccionar el cliente y convertir sprites a PNG. |
-| `rochargen-render` | *(fase 2-3)* Composición del personaje y generación de la imagen. |
+| `rochargen-render` | Composición del personaje: cuerpo, cabeza, tintes y accesorios encajados por sus anclajes. |
 | `rochargen-server` | *(fase 4)* Servicio HTTP para usar desde cualquier web: `<img src="…/character?…">`. |
 
 ## Fases
@@ -49,7 +49,7 @@ evitar subirlas por error.
 |---|---|
 | F0 ✅ | Repositorio, licencia, estructura y compilación en Docker |
 | F1 ✅ | Lectores: GRF 0x200 (con cifrado), cliente completo (`DATA.INI` + `data/`), SPR, ACT, PAL e IMF. Pendiente: GRF 0x300 |
-| F2 | Tablas Lua/LUB del cliente y composición: cuerpo, cabeza, pelo, accesorios, arma, escudo, capa y sombra |
+| F2 🔶 | Hecho: tablas Lua en texto, 51 clases, cuerpo, cabeza, tintes de pelo y ropa, accesorios alto/medio/bajo, 8 direcciones. Pendiente: arma, escudo, capa, sombra, orden de capas de espaldas (IMF) y `.lub` compilados |
 | F3 | Salida: PNG/WebP, escalado, recorte centrado y animaciones |
 | F4 | Servicio HTTP con caché, configuración por variables y Docker |
 | F5 | Integración con rApanel |
@@ -78,6 +78,19 @@ $C act info "data\sprite\인간족\몸통\남\초보자_남.act" --cliente /clie
 $C spr png "data\sprite\인간족\머리통\남\1_남.spr" 0 /salida/cabeza.png \
    --cliente /cliente --pal "data\palette\머리\머리1_남_5.pal" --escala 3
 ```
+
+## Dibujar un personaje
+
+```bash
+$C personaje /salida/lord-knight.png --cliente /cliente \
+   --clase 4008 --peinado 5 --color-pelo 3 --arriba 706 --escala 3
+$C clases /cliente        # qué clases tienen sprite en este cliente
+```
+
+Parámetros: `--clase` (ID de rAthena), `--sexo m|f`, `--peinado`, `--color-pelo`,
+`--color-ropa`, `--arriba`/`--medio`/`--abajo` (IDs de vista de los accesorios),
+`--accion` (0 parado, 1 caminando, 2 sentado), `--direccion` (0-7), `--fotograma`
+y `--escala`. Son los mismos datos que guarda la tabla `char` de rAthena.
 
 ## Pruebas
 

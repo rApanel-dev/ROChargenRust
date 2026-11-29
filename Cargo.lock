@@ -247,6 +247,7 @@ dependencies = [
  "clap",
  "png",
  "rochargen-formats",
+ "rochargen-render",
 ]
 
 [[package]]
@@ -256,6 +257,15 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "thiserror",
+]
+
+[[package]]
+name = "rochargen-render"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "flate2",
+ "rochargen-formats",
 ]
 
 [[package]]
