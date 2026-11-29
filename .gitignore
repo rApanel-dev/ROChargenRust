@@ -1,0 +1,41 @@
+# Compilación de Rust
+/target/
+
+# ── Archivos del juego: NUNCA se suben (son de Gravity) ──
+# El generador los lee del cliente del servidor que lo instala.
+*.grf
+*.gpf
+*.thor
+*.spr
+*.act
+*.pal
+*.imf
+*.lub
+*.gat
+*.gnd
+*.rsw
+*.rsm
+*.bmp
+*.tga
+/data/
+/client/
+/resources/
+DATA.INI
+# Excepción: las pruebas usan sprites sintéticos generados por el proyecto,
+# en tests/fixtures/ (se crean al correr las pruebas, no se versionan).
+/tests/fixtures/
+
+# Caché de imágenes generadas
+/cache/
+
+# Configuración local y secretos
+.env
+.env.*
+!.env.example
+
+# Editores y sistema
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

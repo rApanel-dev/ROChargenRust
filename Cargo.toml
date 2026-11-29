@@ -1,0 +1,16 @@
+[package]
+name = "rochargenrust"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.91"
+description = "Generador de imágenes de personajes de Ragnarok Online: evolución de ROChargen"
+license-file = "LICENSE"
+repository = "https://github.com/rApanel-dev/ROChargenRust"
+publish = false
+
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
