@@ -11,7 +11,10 @@
 # Se puede volver a correr para actualizar o reparar: conserva la configuración.
 #
 # Opciones:
-#   --cliente RUTA     carpeta del cliente (con DATA.INI)
+#   --cliente RUTA     carpeta del cliente (con DATA.INI). Si no la indicas,
+#                      busca primero en /srv/rochargen/cliente (o
+#                      /srv/rochargen/NOMBRE), la carpeta para subir tu cliente
+#                      si no usas roBrowser.
 #   --nombre NOMBRE    instancia con nombre, para tener varias (una por cliente):
 #                      servicio rochargen@NOMBRE y /etc/rochargen/NOMBRE.toml.
 #                      Sin --nombre: servicio rochargen y rochargen.toml.
@@ -86,6 +89,8 @@ else
     UNIDAD_ARCHIVO="rochargen.service"
 fi
 UNIT="/etc/systemd/system/$UNIDAD_ARCHIVO"
+# Carpeta estándar donde se sube el cliente si no se usa roBrowser.
+CLIENTE_ESTANDAR="/srv/rochargen/${NOMBRE:-cliente}"
 
 # ── 1. Requisitos ────────────────────────────────────────────────────────────
 paso "$(t 'Revisando el sistema' 'Checking the system')"
@@ -141,10 +146,18 @@ if [ -z "$CLIENTE" ]; then
     mapfile -t CANDIDATOS < <(find /var/www /srv /opt /home -maxdepth 6 -iname data.ini -type f \
         -printf '%h\n' 2>/dev/null | sort -u)
     # Primero los del remote-client de roBrowser.
-    mapfile -t CANDIDATOS < <(printf '%s\n' "${CANDIDATOS[@]}" | grep -v '^$' | awk '{print (/remote-client/ ? 0 : 1) "\t" $0}' | sort | cut -f2-)
+    # Primero la carpeta estándar, después el remote-client de roBrowser.
+    mapfile -t CANDIDATOS < <(printf '%s\n' "${CANDIDATOS[@]}" | grep -v '^$' \
+        | awk -v e="$CLIENTE_ESTANDAR" '{print ($0 == e ? 0 : (/remote-client/ ? 1 : 2)) "\t" $0}' | sort | cut -f2-)
     if [ "${#CANDIDATOS[@]}" -eq 0 ]; then
-        aviso "$(t 'No encontré ninguna carpeta con DATA.INI.' 'No folder with DATA.INI was found.')"
-        CLIENTE="$(preguntar "$(t 'Ruta de la carpeta del cliente' 'Client folder path')" "")"
+        install -d -m 755 "$CLIENTE_ESTANDAR"
+        aviso "$(t 'No encontré ningún cliente del juego en este servidor.' 'No game client was found on this server.')"
+        printf '  %s\n' \
+            "$(t "Sube una copia de tu cliente (el mismo, ya parcheado, con el que juegan) a:" "Upload a copy of your client (the same patched one players use) to:")" \
+            "    $CLIENTE_ESTANDAR" \
+            "$(t 'Basta con el DATA.INI, los GRF que nombra y la carpeta data/ si la usas.' 'The DATA.INI, the GRFs it lists and the data/ folder (if you use it) are enough.')" \
+            "$(t 'Después vuelve a correr: sudo bash install.sh' 'Then run again: sudo bash install.sh')"
+        falla "$(t "Falta el cliente en $CLIENTE_ESTANDAR (se creó la carpeta)." "The client is missing in $CLIENTE_ESTANDAR (the folder was created).")"
     elif [ "${#CANDIDATOS[@]}" -eq 1 ]; then
         CLIENTE="$(preguntar "$(t 'Carpeta del cliente' 'Client folder')" "${CANDIDATOS[0]}")"
     else

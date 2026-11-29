@@ -18,22 +18,66 @@ consola y el servicio (`rochargen servir`).
 
 - Un servidor Linux x86_64 (el binario es estático: corre en cualquier
   distribución).
-- **La carpeta del cliente** de Ragnarok Online, con su `DATA.INI` y sus GRF
-  (versión 0x200). Si usas roBrowser, sirve la carpeta
-  `remote-client/resources`. ROChargenRust **solo la lee**.
+- **Los archivos de tu cliente** de Ragnarok Online en el servidor: el
+  `DATA.INI` y sus GRF (versión 0x200). ROChargenRust **solo los lee** desde el
+  disco; no los publica en la web.
+  - **Si usas roBrowser**, ya están en el servidor: el instalador usa la
+    carpeta `remote-client/resources`.
+  - **Si no usas roBrowser**, sube una copia a `/srv/rochargen/cliente` (ver
+    «Subir tu cliente al servidor»).
 - Si el cliente tiene carpeta `data/` suelta, se lee primero (como el juego)
   y **sin distinguir mayúsculas**, igual que en Windows.
 - Las tablas Lua del cliente (`accessoryid.lub`, `weapontable.lub`…) en texto.
   Si alguna está compilada, esa parte (por ejemplo, las armas) no se dibuja y
   `/health` lo avisa.
 
+## Subir tu cliente al servidor
+
+Si no usas roBrowser, tu cliente está en tu PC (o en el instalador que
+descargan los jugadores). Sube una copia a la carpeta estándar:
+
+```
+/srv/rochargen/cliente
+```
+
+(En una instancia con nombre, `/srv/rochargen/NOMBRE`.) Si la carpeta no
+existe, el instalador la crea y te avisa.
+
+**Qué subir:** el cliente **ya parcheado**, el mismo con el que juegan tus
+jugadores. Si no, las figuras no coinciden con el juego. No hace falta todo:
+
+- El `DATA.INI`.
+- Los GRF que nombra el `DATA.INI` (por ejemplo, `data.grf`, `rdata.grf` y los
+  tuyos).
+- La carpeta `data/`, si tu cliente la usa (archivos sueltos, traducciones,
+  tus paletas y peinados).
+
+No hacen falta el `.exe`, la música (`BGM`), `System`, `AI`, los videos ni los
+parches sin aplicar.
+
+**Cómo subirlo:** desde Windows, con WinSCP o FileZilla (SFTP); desde Linux,
+con `scp` o `rsync`. Después deja los permisos legibles para todos y corre el
+instalador:
+
+```bash
+sudo chmod -R a+rX /srv/rochargen/cliente
+sudo bash install.sh
+```
+
+**Cuando publiques un parche nuevo:** sube de nuevo los archivos que cambiaron
+y reinicia el servicio (`sudo systemctl restart rochargen`). Las figuras se
+actualizan solas en los navegadores.
+
+**Límite:** solo se leen GRF de versión **0x200**, la más común. Los GRF 0x300
+(de más de 4 GB) todavía no están soportados.
+
 Elige **una** de las formas de instalarlo.
 
 ## Instalación rápida (recomendada)
 
 Un script que hace todo lo de la opción A: descarga el binario de la última
-versión y **verifica su sha256**, busca la carpeta del cliente (primero la de
-roBrowser), escribe `/etc/rochargen/rochargen.toml`, instala el servicio
+versión y **verifica su sha256**, busca la carpeta del cliente (primero
+`/srv/rochargen/cliente`, después la de roBrowser), escribe `/etc/rochargen/rochargen.toml`, instala el servicio
 systemd, lo arranca y lo prueba. Si encuentra **rApanel** en `/var/www`, le
 agrega `RA_CHARGEN_URL` para que las figuras aparezcan solas.
 

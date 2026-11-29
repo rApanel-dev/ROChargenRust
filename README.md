@@ -36,8 +36,8 @@ curl -fsSLO https://github.com/rApanel-dev/ROChargenRust/releases/latest/downloa
 sudo bash install.sh
 ```
 
-El instalador descarga el programa (y verifica que no esté alterado), busca la
-carpeta de tu cliente, deja el servicio en marcha y, si encuentra **rApanel**
+El instalador descarga el programa (y verifica que no esté alterado), busca tu
+cliente (en `/srv/rochargen/cliente` o en roBrowser), deja el servicio en marcha y, si encuentra **rApanel**
 en el mismo servidor, lo configura para mostrar las figuras. Para actualizar,
 vuelve a correrlo.
 
@@ -48,8 +48,10 @@ clientes en un mismo servidor. Todo está en
 ## Lo que necesitas
 
 - Un servidor Linux x86_64.
-- **La carpeta de tu cliente del juego**, con su `DATA.INI` y sus GRF. Si usas
-  roBrowser, sirve su carpeta `remote-client/resources`.
+- **Los archivos de tu cliente del juego** en el servidor (el `DATA.INI` y sus
+  GRF). Si usas roBrowser, ya están ahí (`remote-client/resources`). Si no,
+  sube una copia de tu cliente a `/srv/rochargen/cliente`: qué subir y cómo,
+  en [docs/INSTALAR.md](docs/INSTALAR.md#subir-tu-cliente-al-servidor).
 
 ROChargenRust **no incluye ningún archivo del juego**: lee los de tu cliente,
 en solo lectura. Por eso las figuras se ven exactamente como en tu servidor,
