@@ -1,0 +1,32 @@
+# Integración continua: formato, análisis estático y pruebas en cada push.
+# Las pruebas con cliente real no corren aquí (los archivos del juego no están
+# en el repositorio): solo las de archivos sintéticos.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust 1.91 con rustfmt y clippy
+        run: |
+          rustup toolchain install 1.91 --profile minimal --component rustfmt,clippy
+          rustup default 1.91
+
+      - name: Formato
+        run: cargo fmt --all -- --check
+
+      - name: Análisis estático
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Pruebas
+        run: cargo test --workspace --locked

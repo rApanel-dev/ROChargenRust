@@ -1,14 +1,22 @@
-[package]
-name = "rochargenrust"
-version = "0.0.1"
+[workspace]
+resolver = "2"
+members = ["crates/rochargen-formats", "crates/rochargen-cli"]
+
+[workspace.package]
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.91"
-description = "Generador de imágenes de personajes de Ragnarok Online: evolución de ROChargen"
 license-file = "LICENSE"
 repository = "https://github.com/rApanel-dev/ROChargenRust"
 publish = false
 
-[dependencies]
+[workspace.dependencies]
+rochargen-formats = { path = "crates/rochargen-formats" }
+flate2 = "1.0"
+encoding_rs = "0.8"
+thiserror = "2"
+clap = { version = "4.5", features = ["derive"] }
+png = "0.17"
 
 [profile.release]
 lto = true

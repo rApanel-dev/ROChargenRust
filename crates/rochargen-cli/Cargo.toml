@@ -1,0 +1,18 @@
+[package]
+name = "rochargen-cli"
+description = "Herramienta de consola de ROChargenRust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rochargen"
+path = "src/main.rs"
+
+[dependencies]
+rochargen-formats.workspace = true
+clap.workspace = true
+png.workspace = true

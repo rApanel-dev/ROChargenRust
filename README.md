@@ -6,7 +6,8 @@ evolución de la idea de **ROChargen**: recibe la apariencia de un personaje
 para mostrar en la web, como en los rankings, el perfil o la ficha de la cuenta
 de juego de [rApanel](https://github.com/rApanel-dev/rapanel).
 
-> Estado: **en desarrollo (fase 0)**. Todavía no genera imágenes.
+> Estado: **en desarrollo (fase 1 terminada)**. Ya lee los archivos del
+> cliente; la composición del personaje llega en la fase 2.
 
 ## Objetivos
 
@@ -33,13 +34,22 @@ del propio servidor** que lo instala. Las pruebas usan sprites **sintéticos**
 que genera el propio proyecto. El `.gitignore` bloquea esas extensiones para
 evitar subirlas por error.
 
+## Piezas
+
+| Pieza | Qué es |
+|---|---|
+| `rochargen-formats` | Librería: lee GRF, SPR, ACT, PAL e IMF. Sin red ni base de datos. |
+| `rochargen` (CLI) | Herramienta de consola para inspeccionar el cliente y convertir sprites a PNG. |
+| `rochargen-render` | *(fase 2-3)* Composición del personaje y generación de la imagen. |
+| `rochargen-server` | *(fase 4)* Servicio HTTP para usar desde cualquier web: `<img src="…/character?…">`. |
+
 ## Fases
 
 | Fase | Contenido |
 |---|---|
-| F0 | Repositorio, licencia, estructura y compilación en Docker |
-| F1 | Lectores: GRF (0x200 y 0x300), SPR, ACT, PAL, IMF y tablas Lua/LUB |
-| F2 | Composición: cuerpo, cabeza, pelo, accesorios, arma, escudo, capa y sombra |
+| F0 ✅ | Repositorio, licencia, estructura y compilación en Docker |
+| F1 ✅ | Lectores: GRF 0x200 (con cifrado), cliente completo (`DATA.INI` + `data/`), SPR, ACT, PAL e IMF. Pendiente: GRF 0x300 |
+| F2 | Tablas Lua/LUB del cliente y composición: cuerpo, cabeza, pelo, accesorios, arma, escudo, capa y sombra |
 | F3 | Salida: PNG/WebP, escalado, recorte centrado y animaciones |
 | F4 | Servicio HTTP con caché, configuración por variables y Docker |
 | F5 | Integración con rApanel |
@@ -53,6 +63,30 @@ No hace falta instalar Rust: se compila dentro de Docker.
 docker build -t rochargenrust:dev .
 docker run --rm rochargenrust:dev --version
 ```
+
+## Usar el CLI
+
+Monta la carpeta del cliente (la que tiene `DATA.INI`) en solo lectura:
+
+```bash
+C="docker run --rm -v /ruta/al/cliente:/cliente:ro -v $PWD:/salida rochargenrust:dev"
+
+$C cliente /cliente                                    # DATA.INI y sus GRF
+$C grf info /cliente/data.grf                          # versión y cantidad de archivos
+$C grf listar /cliente/data.grf "머리통\남" --limite 20  # buscar rutas
+$C act info "data\sprite\인간족\몸통\남\초보자_남.act" --cliente /cliente
+$C spr png "data\sprite\인간족\머리통\남\1_남.spr" 0 /salida/cabeza.png \
+   --cliente /cliente --pal "data\palette\머리\머리1_남_5.pal" --escala 3
+```
+
+## Pruebas
+
+```bash
+cargo test --workspace                                   # archivos sintéticos
+ROCHARGEN_CLIENTE=/ruta/al/cliente cargo test --test cliente_real -- --nocapture
+```
+
+La segunda usa un cliente real (opcional; no corre en la integración continua).
 
 ## Créditos
 
