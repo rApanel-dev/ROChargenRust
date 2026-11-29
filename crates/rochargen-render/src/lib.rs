@@ -23,5 +23,5 @@ pub mod jobs;
 pub mod output;
 pub mod tables;
 
-pub use compose::{action, Animation, Appearance, Canvas, Chargen, Sex};
+pub use compose::{action, Animation, Appearance, Canvas, Chargen, Sex, DEFAULT_PART_CACHE};
 pub use rochargen_formats::spr::Image;

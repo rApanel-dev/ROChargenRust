@@ -1,5 +1,6 @@
 # Compilación de Rust
 /target/
+/dist/
 
 # ── Archivos del juego: NUNCA se suben (son de Gravity) ──
 # El generador los lee del cliente del servidor que lo instala.

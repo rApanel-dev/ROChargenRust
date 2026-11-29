@@ -1,0 +1,24 @@
+# ROChargenRust con Docker Compose.
+#   1. Construye la imagen desde el repositorio: docker build -t rochargenrust .
+#   2. Cambia la ruta del cliente abajo y ejecuta: docker compose up -d
+#   3. Prueba: curl http://127.0.0.1:8095/health
+services:
+  rochargen:
+    image: rochargenrust
+    command: ["servir"]
+    restart: unless-stopped
+    environment:
+      ROCHARGEN_CLIENTE: /cliente
+      # Dentro del contenedor escucha en todas sus interfaces; afuera, el
+      # puerto queda atado a 127.0.0.1 (ver «ports»).
+      ROCHARGEN_ESCUCHAR: 0.0.0.0:8095
+      ROCHARGEN_CACHE_MB: "64"
+    volumes:
+      # Carpeta del cliente (con DATA.INI), en solo lectura.
+      - /var/www/robrowser/remote-client/resources:/cliente:ro
+    ports:
+      - "127.0.0.1:8095:8095"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g

@@ -6,9 +6,11 @@ evolución de la idea de **ROChargen**: recibe la apariencia de un personaje
 para mostrar en la web, como en los rankings, el perfil o la ficha de la cuenta
 de juego de [rApanel](https://github.com/rApanel-dev/rapanel).
 
-> Estado: **en desarrollo (fase 3 terminada)**. Ya dibuja personajes
+> Estado: **en desarrollo (fase 4 terminada)**. Ya dibuja personajes
 > completos (cuerpo, cabeza, tintes, accesorios, arma, escudo, capa y sombra)
-> desde el cliente real, quietos o animados, en PNG, WebP, APNG o GIF.
+> desde el cliente real, quietos o animados, en PNG, WebP, APNG o GIF, desde
+> la consola o como **servicio HTTP** listo para instalar
+> ([docs/INSTALAR.md](docs/INSTALAR.md)).
 
 ## Objetivos
 
@@ -42,9 +44,9 @@ evitar subirlas por error.
 | Pieza | Qué es |
 |---|---|
 | `rochargen-formats` | Librería: lee GRF, SPR, ACT, PAL, IMF y las tablas Lua del cliente (sin ejecutar código). Sin red ni base de datos. |
-| `rochargen` (CLI) | Herramienta de consola para inspeccionar el cliente, convertir sprites y dibujar personajes. |
+| `rochargen-server` | Servicio HTTP: `GET /character?…` y `GET /health`, con validación estricta, caché en memoria, `ETag`/`304` y límite de dibujos simultáneos. |
+| `rochargen` (binario) | Un solo programa: herramienta de consola (inspeccionar el cliente, convertir sprites, dibujar personajes) y el servicio (`rochargen servir`). |
 | `rochargen-render` | Composición del personaje (cuerpo, cabeza, tintes, accesorios, arma, escudo, capa y sombra, con el orden de capas del cliente), lienzo recortado o fijo, animaciones y salida en PNG, WebP, APNG y GIF. |
-| `rochargen-server` | *(fase 4)* Servicio HTTP para usar desde cualquier web: `<img src="…/character?…">`. |
 
 ## Fases
 
@@ -54,17 +56,29 @@ evitar subirlas por error.
 | F1 ✅ | Lectores: GRF 0x200 (con cifrado), cliente completo (`DATA.INI` + `data/`), SPR, ACT, PAL e IMF. Pendiente: GRF 0x300 |
 | F2 ✅ | Composición: tablas Lua en texto (las funciones se saltan sin ejecutarse), 51 clases, cuerpo, cabeza, tintes, accesorios, arma, escudo, capa, sombra, 8 direcciones, orden de capas (IMF y tablas del cliente) y aviso para tablas compiladas |
 | F3 ✅ | Salida: PNG, WebP, APNG y GIF; escalado 1-8; lienzo recortado o fijo (podio); animaciones con lienzo común |
-| F4 | Servicio HTTP con caché, configuración por variables y Docker |
+| F4 ✅ | Servicio HTTP con caché y `ETag`, configuración por archivo o variables, binario estático + systemd, imagen Docker de 4 MB y ejemplos para nginx y Apache |
 | F5 | Integración con rApanel |
 | F6 | Documentación y versión 1.0 |
+
+## Instalar el servicio
+
+Cada servidor lo instala a su manera: binario + systemd, Docker o compilando
+desde el código. Los pasos, la configuración y los ejemplos para nginx y
+Apache están en **[docs/INSTALAR.md](docs/INSTALAR.md)**. Después, cualquier
+web lo usa así:
+
+```html
+<img src="/chargen/character?job=4008&hair=5&weapon=2&shield=1&canvas=podium&scale=2">
+```
 
 ## Compilar
 
 No hace falta instalar Rust: se compila dentro de Docker.
 
 ```bash
-docker build -t rochargenrust:dev .
-docker run --rm rochargenrust:dev --version
+docker build -t rochargenrust .                       # imagen (4 MB)
+docker build --target binario --output dist .         # solo el binario estático
+docker run --rm rochargenrust --version
 ```
 
 ## Usar el CLI
@@ -72,7 +86,7 @@ docker run --rm rochargenrust:dev --version
 Monta la carpeta del cliente (la que tiene `DATA.INI`) en solo lectura:
 
 ```bash
-C="docker run --rm -v /ruta/al/cliente:/cliente:ro -v $PWD:/salida rochargenrust:dev"
+C="docker run --rm -v /ruta/al/cliente:/cliente:ro -v $PWD:/salida rochargenrust"
 
 $C cliente /cliente                                    # DATA.INI y sus GRF
 $C grf info /cliente/data.grf                          # versión y cantidad de archivos

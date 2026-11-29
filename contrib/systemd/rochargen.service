@@ -1,0 +1,50 @@
+# Servicio systemd de ROChargenRust.
+#   sudo install -m 644 contrib/systemd/rochargen.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now rochargen
+#
+# Corre con un usuario efímero sin permisos (DynamicUser): solo puede leer.
+# Los GRF del cliente y el archivo de configuración deben ser legibles por
+# cualquier usuario (permisos 644 y carpetas 755).
+
+[Unit]
+Description=ROChargenRust: imágenes de personajes de Ragnarok Online
+Documentation=https://github.com/rApanel-dev/ROChargenRust
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/rochargen servir --config /etc/rochargen/rochargen.toml
+Restart=on-failure
+RestartSec=5
+DynamicUser=yes
+
+# Recursos
+MemoryMax=1G
+TasksMax=256
+
+# Seguridad: sistema de solo lectura, sin privilegios ni dispositivos.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

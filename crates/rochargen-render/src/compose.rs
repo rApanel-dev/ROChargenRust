@@ -28,6 +28,9 @@
 //! queden alineadas. En una animación todos los fotogramas comparten el
 //! lienzo, para que el personaje no «salte».
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use rochargen_formats::act::{Act, Anchor, Layer, Motion};
 use rochargen_formats::imf::Imf;
 use rochargen_formats::pal::Palette;
@@ -211,13 +214,13 @@ struct Part {
 
 /// Las partes de un personaje ya leídas del cliente.
 struct Loaded {
-    body: Part,
-    head: Part,
-    gears: Vec<Part>,
-    weapon: Option<Part>,
-    shield: Option<Part>,
-    robe: Option<Part>,
-    shadow: Option<Part>,
+    body: Arc<Part>,
+    head: Arc<Part>,
+    gears: Vec<Arc<Part>>,
+    weapon: Option<Arc<Part>>,
+    shield: Option<Arc<Part>>,
+    robe: Option<Arc<Part>>,
+    shadow: Option<Arc<Part>>,
     imf: Option<Imf>,
     /// Índice de acción en el ACT: acción base × 8 + dirección.
     action: usize,
@@ -237,17 +240,54 @@ struct Placed {
 }
 
 /// El generador: un cliente abierto y sus tablas ya leídas.
+///
+/// Se puede compartir entre hilos (`Arc<Chargen>`): el cliente protege sus
+/// archivos y la caché de partes tiene su propio candado.
 pub struct Chargen {
     client: Client,
     tables: Tables,
+    parts: Mutex<PartCache>,
 }
+
+/// Partes ya leídas y decodificadas, por ruta. Al llenarse se descarta la
+/// que se usó hace más tiempo.
+struct PartCache {
+    map: HashMap<String, (Arc<Part>, u64)>,
+    tick: u64,
+    capacity: usize,
+}
+
+/// Partes que guarda la caché por defecto.
+pub const DEFAULT_PART_CACHE: usize = 256;
 
 impl Chargen {
     /// Abre el generador sobre un cliente y lee sus tablas. Las tablas que no
     /// se puedan leer quedan en [`warnings`](Self::warnings).
     pub fn new(client: Client) -> Result<Self> {
         let tables = Tables::load(&client);
-        Ok(Self { client, tables })
+        Ok(Self {
+            client,
+            tables,
+            parts: Mutex::new(PartCache {
+                map: HashMap::new(),
+                tick: 0,
+                capacity: DEFAULT_PART_CACHE,
+            }),
+        })
+    }
+
+    /// Cambia cuántas partes leídas se guardan en memoria (0 = ninguna).
+    pub fn with_part_cache(self, capacity: usize) -> Self {
+        if let Ok(mut c) = self.parts.lock() {
+            c.capacity = capacity;
+            c.map.clear();
+        }
+        self
+    }
+
+    /// Partes guardadas ahora en la caché.
+    pub fn cached_parts(&self) -> usize {
+        self.parts.lock().map(|c| c.map.len()).unwrap_or(0)
     }
 
     pub fn client(&self) -> &Client {
@@ -270,7 +310,38 @@ impl Chargen {
         self.tables.accessory(view)
     }
 
-    fn part(&self, base: &str, palette: Option<String>) -> Result<Part> {
+    /// Una parte, desde la caché o leída del cliente.
+    fn part(&self, base: &str, palette: Option<String>) -> Result<Arc<Part>> {
+        let key = format!("{base}|{}", palette.as_deref().unwrap_or(""));
+        if let Ok(mut c) = self.parts.lock() {
+            c.tick += 1;
+            let tick = c.tick;
+            if let Some((part, used)) = c.map.get_mut(&key) {
+                *used = tick;
+                return Ok(Arc::clone(part));
+            }
+        }
+        let part = Arc::new(self.read_part(base, palette)?);
+        if let Ok(mut c) = self.parts.lock() {
+            if c.capacity > 0 {
+                if c.map.len() >= c.capacity {
+                    let oldest = c
+                        .map
+                        .iter()
+                        .min_by_key(|(_, (_, used))| *used)
+                        .map(|(k, _)| k.clone());
+                    if let Some(k) = oldest {
+                        c.map.remove(&k);
+                    }
+                }
+                let tick = c.tick;
+                c.map.insert(key, (Arc::clone(&part), tick));
+            }
+        }
+        Ok(part)
+    }
+
+    fn read_part(&self, base: &str, palette: Option<String>) -> Result<Part> {
         let sprite = Sprite::parse(&self.client.read(&format!("{base}.spr"))?)?;
         let act = Act::parse(&self.client.read(&format!("{base}.act"))?)?;
         let palette = match palette {
@@ -287,7 +358,7 @@ impl Chargen {
     }
 
     /// Una parte que puede no existir en el cliente (equipo, sombra).
-    fn optional_part(&self, base: Option<String>) -> Result<Option<Part>> {
+    fn optional_part(&self, base: Option<String>) -> Result<Option<Arc<Part>>> {
         let Some(base) = base else {
             return Ok(None);
         };
@@ -1211,5 +1282,36 @@ mod tests {
                 feet_y: (PODIUM_HEIGHT - PODIUM_HEIGHT / 8) as i32,
             }
         );
+    }
+
+    #[test]
+    fn la_cache_de_partes_reutiliza_y_respeta_su_limite() {
+        let g = generador(base((0, 0)));
+        let a = Appearance::default();
+        let primero = g.render(&a).unwrap();
+        assert_eq!(g.cached_parts(), 2, "cuerpo y cabeza");
+        assert_eq!(g.render(&a).unwrap(), primero, "igual desde la caché");
+
+        let g = generador(base((0, 0))).with_part_cache(1);
+        g.render(&a).unwrap();
+        assert_eq!(g.cached_parts(), 1);
+        let g = generador(base((0, 0))).with_part_cache(0);
+        assert_eq!(g.render(&a).unwrap(), primero);
+        assert_eq!(g.cached_parts(), 0);
+    }
+
+    #[test]
+    fn el_generador_se_comparte_entre_hilos() {
+        fn es_sync<T: Send + Sync>() {}
+        es_sync::<Chargen>();
+        let g = std::sync::Arc::new(generador(base((0, 0))));
+        let hilos: Vec<_> = (0..4)
+            .map(|_| {
+                let g = std::sync::Arc::clone(&g);
+                std::thread::spawn(move || g.render(&Appearance::default()).unwrap())
+            })
+            .collect();
+        let imgs: Vec<_> = hilos.into_iter().map(|h| h.join().unwrap()).collect();
+        assert!(imgs.windows(2).all(|w| w[0] == w[1]));
     }
 }

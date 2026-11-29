@@ -47,6 +47,13 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ActCmd,
     },
+    /// Inicia el servicio HTTP (GET /character y /health). La configuración
+    /// sale del archivo TOML indicado y de las variables ROCHARGEN_*.
+    Servir {
+        /// Archivo de configuración (por ejemplo /etc/rochargen/rochargen.toml).
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
     /// Revisa qué clases tienen sprite de cuerpo en el cliente.
     Clases {
         /// Carpeta del cliente (con DATA.INI).
@@ -360,6 +367,11 @@ fn run(cli: Cli) -> Res<()> {
             if act.actions.len() > 16 {
                 println!("  …");
             }
+        }
+
+        Cmd::Servir { config } => {
+            let cfg = rochargen_server::config::Config::load(config.as_deref())?;
+            rochargen_server::run(cfg)?;
         }
 
         Cmd::Clases { cliente } => {

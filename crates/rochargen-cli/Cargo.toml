@@ -15,4 +15,5 @@ path = "src/main.rs"
 [dependencies]
 rochargen-formats.workspace = true
 rochargen-render.workspace = true
+rochargen-server.workspace = true
 clap.workspace = true

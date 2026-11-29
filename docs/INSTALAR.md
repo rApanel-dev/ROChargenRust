@@ -1,0 +1,176 @@
+# Instalar el servicio de ROChargenRust
+
+ROChargenRust dibuja los personajes de tu servidor de Ragnarok Online a partir
+del **cliente del juego** y los entrega como imágenes por HTTP:
+
+```html
+<img src="/chargen/character?job=4008&sex=m&hair=5&hair_color=3&weapon=2&shield=1&canvas=podium&scale=2"
+     alt="Lord Knight">
+```
+
+No se conecta a la base de datos del juego: tu web (rApanel u otro panel)
+lee la tabla `char` y arma la dirección con esos datos.
+
+Todo cabe en **un solo binario**, `rochargen`, que trae la herramienta de
+consola y el servicio (`rochargen servir`).
+
+## Lo que necesitas
+
+- Un servidor Linux x86_64 (el binario es estático: corre en cualquier
+  distribución).
+- **La carpeta del cliente** de Ragnarok Online, con su `DATA.INI` y sus GRF
+  (versión 0x200). Si usas roBrowser, sirve la carpeta
+  `remote-client/resources`. ROChargenRust **solo la lee**.
+- Las tablas Lua del cliente (`accessoryid.lub`, `weapontable.lub`…) en texto.
+  Si alguna está compilada, esa parte (por ejemplo, las armas) no se dibuja y
+  `/health` lo avisa.
+
+Elige **una** de las tres formas de instalarlo.
+
+## Opción A: binario + systemd (recomendada)
+
+Es la forma nativa: sin Docker, con un servicio de systemd que corre con un
+usuario efímero sin permisos.
+
+**1. Consigue el binario.** Compílalo con Docker en cualquier equipo (no hace
+falta instalar Rust):
+
+```bash
+git clone https://github.com/rApanel-dev/ROChargenRust.git
+cd ROChargenRust
+docker build --target binario --output dist .
+# → dist/rochargen
+```
+
+**2. Instálalo:**
+
+```bash
+sudo install -m 755 dist/rochargen /usr/local/bin/rochargen
+rochargen --version
+```
+
+**3. Configúralo.** Copia el ejemplo y cambia `cliente` por la carpeta de tu
+cliente:
+
+```bash
+sudo install -d -m 755 /etc/rochargen
+sudo install -m 644 contrib/rochargen.toml /etc/rochargen/rochargen.toml
+sudo nano /etc/rochargen/rochargen.toml
+```
+
+**4. Pruébalo a mano** (Ctrl+C para salir):
+
+```bash
+rochargen servir --config /etc/rochargen/rochargen.toml
+# en otra terminal:
+curl http://127.0.0.1:8095/health
+curl -o prueba.png "http://127.0.0.1:8095/character?job=4008&hair=5"
+```
+
+**5. Déjalo como servicio:**
+
+```bash
+sudo install -m 644 contrib/systemd/rochargen.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now rochargen
+systemctl status rochargen
+journalctl -u rochargen -n 20
+```
+
+El servicio corre con `DynamicUser`: los GRF, el `DATA.INI` y el archivo de
+configuración deben ser legibles por cualquier usuario (archivos 644,
+carpetas 755).
+
+## Opción B: Docker
+
+```bash
+git clone https://github.com/rApanel-dev/ROChargenRust.git
+cd ROChargenRust
+docker build -t rochargenrust .
+```
+
+Edita la ruta del cliente en `contrib/docker/docker-compose.yml` y levántalo:
+
+```bash
+docker compose -f contrib/docker/docker-compose.yml up -d
+curl http://127.0.0.1:8095/health
+```
+
+La imagen pesa unos 4 MB: solo el binario, sin sistema operativo ni usuario
+root.
+
+## Opción C: compilar desde el código
+
+Con Rust 1.91 o más nuevo, en cualquier plataforma:
+
+```bash
+cargo build --release -p rochargen-cli
+./target/release/rochargen servir --config contrib/rochargen.toml
+```
+
+## Publicarlo en tu sitio
+
+El servicio escucha solo en `127.0.0.1:8095`. Para usarlo desde la web,
+ponlo detrás del servidor web de tu sitio, en la ruta `/chargen/`:
+
+- **nginx:** `contrib/nginx/rochargen.conf` (incluye un límite de 10
+  peticiones por segundo por IP).
+- **Apache:** `contrib/apache/rochargen.conf`.
+
+En los dos ejemplos, `/chargen/health` queda cerrado al público: el estado se
+consulta desde el propio servidor.
+
+## Configuración
+
+Archivo TOML (ver `contrib/rochargen.toml`) o variables de entorno, que
+mandan sobre el archivo:
+
+| Clave | Variable | Por defecto | Qué es |
+|---|---|---|---|
+| `cliente` | `ROCHARGEN_CLIENTE` | (obligatoria) | Carpeta del cliente con `DATA.INI` |
+| `escuchar` | `ROCHARGEN_ESCUCHAR` | `127.0.0.1:8095` | Dirección y puerto |
+| `cache_mb` | `ROCHARGEN_CACHE_MB` | `64` | Memoria para imágenes generadas |
+| `cache_partes` | `ROCHARGEN_CACHE_PARTES` | `256` | Partes de personajes guardadas en memoria |
+| `hilos` | `ROCHARGEN_HILOS` | `0` (uno por núcleo) | Dibujos simultáneos |
+| `tiempo_max_s` | `ROCHARGEN_TIEMPO_MAX_S` | `10` | Tiempo máximo por petición |
+| `max_escala` | `ROCHARGEN_MAX_ESCALA` | `4` | Escala máxima aceptada (1-8) |
+| `max_lado` | `ROCHARGEN_MAX_LADO` | `512` | Lado máximo de `canvas=ANCHOxALTO` |
+| `cache_navegador_s` | `ROCHARGEN_CACHE_NAVEGADOR_S` | `86400` | `Cache-Control` de las imágenes |
+
+## Parámetros de `/character`
+
+Todos son opcionales. Un parámetro desconocido, repetido o fuera de rango
+responde `400` con el motivo.
+
+| Parámetro | Valores | Qué es (columna de la tabla `char`) |
+|---|---|---|
+| `job` | ID de clase de rAthena (`0` Novice, `4008` Lord Knight…) | `class` |
+| `sex` | `m` / `f` | `sex` de la cuenta |
+| `hair`, `hair_color`, `clothes` | números | `hair`, `hair_color`, `clothes_color` |
+| `top`, `mid`, `bottom` | IDs de vista | `head_top`, `head_mid`, `head_bottom` |
+| `weapon`, `shield`, `robe` | IDs de vista | `weapon`, `shield`, `robe` |
+| `action` | `0` parado, `1` caminando, `2` sentado, `3` recogiendo, **`4` en guardia (por defecto)**, `5` atacando… | |
+| `dir` | `0`-`7` (`0` = de frente) | |
+| `frame` | `0`-`63` | |
+| `head` | `0`-`2`: hacia dónde mira la cabeza parado o sentado | |
+| `shadow` | `1` (por defecto) / `0` | |
+| `canvas` | `crop` (por defecto), `podium` (180×150, pies alineados) o `ANCHOxALTO` | |
+| `scale` | `1`-`4` | |
+| `format` | `png` (por defecto), `webp`, `apng`, `gif` | |
+| `anim` | `0` / `1`: todos los fotogramas (APNG o GIF) | |
+
+El cliente oculta el arma y el escudo con el personaje parado: por eso la
+pose por defecto es en guardia.
+
+Respuestas: `200` con la imagen; `304` si el navegador ya la tiene (`ETag`);
+`400` parámetros inválidos; `404` algo que el cliente no tiene (por ejemplo,
+un peinado que no existe); `503` si el servicio está ocupado.
+
+## Actualizar
+
+- **El programa:** reemplaza el binario (o la imagen) y reinicia
+  (`sudo systemctl restart rochargen`).
+- **El cliente del juego (un parche nuevo):** reinicia el servicio después de
+  actualizar los GRF. Los GRF se abren al arrancar, y la huella del cliente
+  (tamaño y fecha de cada GRF) forma parte del `ETag`: al reiniciar, los
+  navegadores reciben las imágenes nuevas.

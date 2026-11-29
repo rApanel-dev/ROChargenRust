@@ -1,18 +1,29 @@
 # ROChargenRust: se compila dentro de Docker para no instalar Rust en el servidor.
-#   docker build -t rochargenrust:dev .
-#   docker run --rm rochargenrust:dev --version
-#   docker run --rm -v /ruta/al/cliente:/cliente:ro rochargenrust:dev cliente /cliente
+#
+# Imagen (herramienta y servicio en un solo binario):
+#   docker build -t rochargenrust .
+#   docker run --rm rochargenrust --version
+#   docker run --rm -v /ruta/al/cliente:/cliente:ro rochargenrust cliente /cliente
+#
+# Solo el binario estático, para instalarlo sin Docker (ver docs/INSTALAR.md):
+#   docker build --target binario --output dist .
+#   → dist/rochargen (Linux x86_64, sin dependencias)
 
-# ── 1. Compilar ──────────────────────────────────────────────────────────────
+# ── 1. Compilar un binario estático (musl) ──────────────────────────────────
 FROM rust:1.91-slim-bookworm AS compilar
+RUN rustup target add x86_64-unknown-linux-musl
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --locked -p rochargen-cli
+RUN cargo build --release --locked -p rochargen-cli --target x86_64-unknown-linux-musl
 
-# ── 2. Imagen final: solo el binario ────────────────────────────────────────
-FROM debian:bookworm-slim
-RUN useradd --system --no-create-home --shell /usr/sbin/nologin rochargen
-COPY --from=compilar /src/target/release/rochargen /usr/local/bin/rochargen
-USER rochargen
-ENTRYPOINT ["/usr/local/bin/rochargen"]
+# ── 2. Solo el binario (docker build --target binario --output dist .) ─────
+FROM scratch AS binario
+COPY --from=compilar /src/target/x86_64-unknown-linux-musl/release/rochargen /rochargen
+
+# ── 3. Imagen final: el binario y nada más, sin usuario root ────────────────
+FROM scratch
+COPY --from=compilar /src/target/x86_64-unknown-linux-musl/release/rochargen /rochargen
+USER 65534:65534
+EXPOSE 8095
+ENTRYPOINT ["/rochargen"]

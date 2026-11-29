@@ -1,0 +1,32 @@
+# Configuración de ROChargenRust (rochargen servir --config este-archivo).
+# Cada clave también se puede dar con una variable de entorno, que manda
+# sobre este archivo: cliente → ROCHARGEN_CLIENTE, cache_mb → ROCHARGEN_CACHE_MB…
+
+# Carpeta del cliente de Ragnarok Online: la que tiene DATA.INI y los GRF.
+# Sirve la carpeta «resources» del remote-client de roBrowser.
+# Obligatoria.
+cliente = "/var/www/robrowser/remote-client/resources"
+
+# Dónde escucha. Déjalo en 127.0.0.1 y publícalo detrás de nginx o Apache.
+escuchar = "127.0.0.1:8095"
+
+# Memoria para imágenes ya generadas, en MB (0 = sin caché).
+cache_mb = 64
+
+# Partes de personajes ya leídas que se guardan en memoria.
+cache_partes = 256
+
+# Dibujos simultáneos (0 = uno por núcleo).
+hilos = 0
+
+# Tiempo máximo por petición, en segundos.
+tiempo_max_s = 10
+
+# Escala máxima que se acepta (1-8).
+max_escala = 4
+
+# Lado máximo de un lienzo fijo (canvas=ANCHOxALTO), en píxeles.
+max_lado = 512
+
+# Cuánto puede guardar el navegador cada imagen, en segundos (1 día).
+cache_navegador_s = 86400

@@ -1,0 +1,295 @@
+//! Parámetros de `GET /character`: lectura estricta y normalización.
+//!
+//! Solo se aceptan números y valores de una lista fija: ningún texto del
+//! usuario llega a una ruta del cliente. Un parámetro desconocido, repetido o
+//! fuera de rango es un error 400 con un mensaje claro.
+
+use std::collections::HashSet;
+
+use rochargen_render::{action, jobs, Appearance, Canvas, Sex};
+
+/// Largo máximo de la consulta.
+pub const MAX_QUERY: usize = 1024;
+
+/// Formato de la respuesta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Webp,
+    Apng,
+    Gif,
+}
+
+impl Format {
+    pub fn content_type(self) -> &'static str {
+        match self {
+            // El APNG es un PNG: así lo muestran todos los navegadores.
+            Format::Png | Format::Apng => "image/png",
+            Format::Webp => "image/webp",
+            Format::Gif => "image/gif",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Format::Png => "png",
+            Format::Webp => "webp",
+            Format::Apng => "apng",
+            Format::Gif => "gif",
+        }
+    }
+}
+
+/// Límites que vienen de la configuración.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub max_scale: u32,
+    pub max_side: u32,
+}
+
+/// Una petición ya validada.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub appearance: Appearance,
+    pub canvas: Canvas,
+    pub scale: u32,
+    pub format: Format,
+    pub animate: bool,
+}
+
+impl Request {
+    /// Clave canónica: dos peticiones que dan la misma imagen tienen la
+    /// misma clave (por ejemplo, `frame` no cuenta en una pose quieta).
+    pub fn key(&self) -> String {
+        let a = &self.appearance;
+        let canvas = match self.canvas {
+            Canvas::Crop => "crop".to_string(),
+            Canvas::Fixed {
+                width,
+                height,
+                feet_x,
+                feet_y,
+            } => format!("{width}x{height}@{feet_x},{feet_y}"),
+        };
+        format!(
+            "j{}s{}h{}hc{}c{}t{}m{}b{}w{}sh{}r{}sd{}a{}d{}f{}hd{}|{canvas}|x{}|{}|{}",
+            a.job,
+            match a.sex {
+                Sex::Male => "m",
+                Sex::Female => "f",
+            },
+            a.hair_style,
+            a.hair_color,
+            a.clothes_color,
+            a.head_top,
+            a.head_mid,
+            a.head_bottom,
+            a.weapon,
+            a.shield,
+            a.robe,
+            u8::from(a.shadow),
+            a.action,
+            a.direction,
+            a.frame,
+            a.head_direction,
+            self.scale,
+            self.format.name(),
+            u8::from(self.animate),
+        )
+    }
+}
+
+fn number(name: &str, value: &str, min: u32, max: u32) -> Result<u32, String> {
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (min..=max).contains(n))
+        .ok_or_else(|| format!("«{name}» debe ser un número entre {min} y {max}"))
+}
+
+fn flag(name: &str, value: &str) -> Result<bool, String> {
+    match value {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(format!("«{name}» debe ser 0 o 1")),
+    }
+}
+
+/// Lee la consulta de `GET /character`.
+pub fn parse(query: &str, limits: Limits) -> Result<Request, String> {
+    if query.len() > MAX_QUERY {
+        return Err(format!("la consulta pasa de {MAX_QUERY} caracteres"));
+    }
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query).map_err(|_| "consulta mal formada".to_string())?;
+
+    let mut a = Appearance::default();
+    let mut canvas = Canvas::Crop;
+    let mut scale = 1;
+    let mut format = Format::Png;
+    let mut animate = false;
+    let mut seen = HashSet::new();
+    const ID: u32 = u32::MAX;
+
+    for (name, value) in &pairs {
+        if !seen.insert(name.as_str()) {
+            return Err(format!("parámetro repetido: «{name}»"));
+        }
+        let v = value.trim();
+        match name.as_str() {
+            "job" => {
+                a.job = number(name, v, 0, ID)?;
+                if jobs::sprite_name(a.job).is_none() {
+                    return Err(format!("clase {} desconocida", a.job));
+                }
+            }
+            "sex" => {
+                a.sex = match v.to_ascii_lowercase().as_str() {
+                    "m" => Sex::Male,
+                    "f" => Sex::Female,
+                    _ => return Err("«sex» debe ser m o f".into()),
+                }
+            }
+            "hair" => a.hair_style = number(name, v, 0, 10_000)?,
+            "hair_color" => a.hair_color = number(name, v, 0, 10_000)?,
+            "clothes" => a.clothes_color = number(name, v, 0, 10_000)?,
+            "top" => a.head_top = number(name, v, 0, ID)?,
+            "mid" => a.head_mid = number(name, v, 0, ID)?,
+            "bottom" => a.head_bottom = number(name, v, 0, ID)?,
+            "weapon" => a.weapon = number(name, v, 0, ID)?,
+            "shield" => a.shield = number(name, v, 0, ID)?,
+            "robe" => a.robe = number(name, v, 0, ID)?,
+            "shadow" => a.shadow = flag(name, v)?,
+            "action" => a.action = number(name, v, 0, 12)?,
+            "dir" => a.direction = number(name, v, 0, 7)? as u8,
+            "frame" => a.frame = number(name, v, 0, 63)?,
+            "head" => a.head_direction = number(name, v, 0, 2)? as u8,
+            "scale" => scale = number(name, v, 1, limits.max_scale)?,
+            "anim" => animate = flag(name, v)?,
+            "format" => {
+                format = match v.to_ascii_lowercase().as_str() {
+                    "png" => Format::Png,
+                    "webp" => Format::Webp,
+                    "apng" => Format::Apng,
+                    "gif" => Format::Gif,
+                    _ => return Err("«format» debe ser png, webp, apng o gif".into()),
+                }
+            }
+            "canvas" => {
+                canvas = match v.to_ascii_lowercase().as_str() {
+                    "crop" => Canvas::Crop,
+                    "podium" => Canvas::podium(),
+                    other => {
+                        let size = other
+                            .split_once('x')
+                            .and_then(|(w, h)| {
+                                Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
+                            })
+                            .filter(|(w, h)| {
+                                (1..=limits.max_side).contains(w)
+                                    && (1..=limits.max_side).contains(h)
+                            });
+                        match size {
+                            Some((w, h)) => Canvas::fixed(w, h),
+                            None => return Err(format!(
+                                "«canvas» debe ser crop, podium o ANCHOxALTO (cada lado de 1 a {})",
+                                limits.max_side
+                            )),
+                        }
+                    }
+                }
+            }
+            _ => return Err(format!("parámetro desconocido: «{name}»")),
+        }
+    }
+
+    match (format, animate) {
+        (Format::Apng, _) => animate = true,
+        (Format::Png, true) => format = Format::Apng,
+        (Format::Webp, true) => {
+            return Err("WebP animado no está soportado: usa format=apng o format=gif".into())
+        }
+        _ => {}
+    }
+
+    // Normalizar lo que no cambia la imagen, para aprovechar la caché.
+    if action::is_still(a.action) {
+        a.frame = 0;
+    } else {
+        a.head_direction = 0;
+        if animate {
+            a.frame = 0;
+        }
+    }
+
+    Ok(Request {
+        appearance: a,
+        canvas,
+        scale,
+        format,
+        animate,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const L: Limits = Limits {
+        max_scale: 4,
+        max_side: 512,
+    };
+
+    #[test]
+    fn lee_una_peticion_completa() {
+        let r = parse(
+            "job=4008&sex=f&hair=5&hair_color=3&top=706&weapon=2&shield=1&robe=1&dir=1&scale=2&canvas=podium&format=webp",
+            L,
+        )
+        .unwrap();
+        let a = &r.appearance;
+        assert_eq!(
+            (a.job, a.sex, a.hair_style, a.head_top),
+            (4008, Sex::Female, 5, 706)
+        );
+        assert_eq!(a.action, action::READY, "guardia por defecto");
+        assert_eq!((r.scale, r.format, r.animate), (2, Format::Webp, false));
+        assert_eq!(r.canvas, Canvas::podium());
+        assert_eq!(parse("", L).unwrap().format, Format::Png);
+    }
+
+    #[test]
+    fn rechaza_lo_desconocido_repetido_o_fuera_de_rango() {
+        for (q, texto) in [
+            ("jobb=1", "desconocido"),
+            ("job=1&job=2", "repetido"),
+            ("job=99999", "desconocida"),
+            ("dir=8", "«dir»"),
+            ("scale=5", "«scale»"),
+            ("canvas=0x10", "«canvas»"),
+            ("canvas=600x10", "«canvas»"),
+            ("canvas=../../etc", "«canvas»"),
+            ("sex=x", "«sex»"),
+            ("format=bmp", "«format»"),
+            ("format=webp&anim=1", "WebP animado"),
+            ("hair=-1", "«hair»"),
+            ("shadow=si", "«shadow»"),
+        ] {
+            let e = parse(q, L).unwrap_err();
+            assert!(e.contains(texto), "{q}: {e}");
+        }
+        assert!(parse(&"a".repeat(MAX_QUERY + 1), L).is_err());
+    }
+
+    #[test]
+    fn normaliza_para_la_cache() {
+        let k = |q: &str| parse(q, L).unwrap().key();
+        // Pose quieta: el fotograma no cuenta.
+        assert_eq!(k("action=0&frame=1"), k("action=0&frame=2"));
+        // En movimiento: la dirección de la cabeza no cuenta.
+        assert_eq!(k("action=1&head=2"), k("action=1"));
+        // Animada: el fotograma no cuenta; png + anim = apng.
+        assert_eq!(k("anim=1&frame=3"), k("format=apng"));
+        assert_ne!(k("dir=1"), k("dir=2"));
+    }
+}
