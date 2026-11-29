@@ -2,8 +2,7 @@
 //! sprites a PNG. Sirve para verificar los lectores con archivos reales.
 
 use std::error::Error;
-use std::fs::{self, File};
-use std::io::BufWriter;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -13,7 +12,8 @@ use rochargen_formats::grf::{Grf, FLAG_DES, FLAG_MIXCRYPT};
 use rochargen_formats::pal::Palette;
 use rochargen_formats::spr::{Image, Sprite};
 use rochargen_formats::vfs::{sanitize, Client};
-use rochargen_render::{Appearance, Chargen, Sex};
+use rochargen_render::output;
+use rochargen_render::{Appearance, Canvas, Chargen, Sex};
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -52,7 +52,8 @@ enum Cmd {
         /// Carpeta del cliente (con DATA.INI).
         cliente: PathBuf,
     },
-    /// Dibuja un personaje completo y lo guarda como PNG.
+    /// Dibuja un personaje completo. El formato sale de la extensión: .png,
+    /// .webp o .gif (con --animar, .png da un APNG).
     Personaje {
         salida: PathBuf,
         /// Carpeta del cliente (con DATA.INI).
@@ -91,14 +92,30 @@ enum Cmd {
         /// No dibujar la sombra.
         #[arg(long)]
         sin_sombra: bool,
-        /// Acción: 0 parado, 1 caminando, 2 sentado, 3 recogiendo.
-        #[arg(long, default_value_t = 0)]
+        /// Acción: 0 parado, 1 caminando, 2 sentado, 3 recogiendo, 4 en
+        /// guardia (muestra arma y escudo), 5 atacando…
+        #[arg(long, default_value_t = 4)]
         accion: u32,
         /// Dirección 0-7 (0 = de frente).
         #[arg(long, default_value_t = 0)]
         direccion: u8,
         #[arg(long, default_value_t = 0)]
         fotograma: u32,
+        /// Hacia dónde mira la cabeza parado o sentado: 0 al frente, 1 y 2 a
+        /// cada lado.
+        #[arg(long, default_value_t = 0)]
+        cabeza: u8,
+        /// Lienzo fijo ANCHOxALTO (p. ej. 120x160), con los pies centrados.
+        /// Sin esto, la imagen se recorta al contenido.
+        #[arg(long, conflicts_with = "podio")]
+        lienzo: Option<String>,
+        /// Lienzo del podio de rApanel (180x150, pies en 90,132).
+        #[arg(long)]
+        podio: bool,
+        /// Todos los fotogramas de la acción (APNG en .png o GIF en .gif).
+        #[arg(long)]
+        animar: bool,
+        /// Escala 1-8, píxel a píxel.
         #[arg(long, default_value_t = 1)]
         escala: u32,
     },
@@ -176,31 +193,19 @@ fn flags(f: u8) -> &'static str {
     }
 }
 
-fn scale(img: &Image, factor: u32) -> Image {
-    if factor <= 1 {
-        return img.clone();
-    }
-    let (w, h) = (img.width * factor, img.height * factor);
-    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let i = (((y / factor) * img.width + x / factor) * 4) as usize;
-            pixels.extend_from_slice(&img.pixels[i..i + 4]);
-        }
-    }
-    Image {
-        width: w,
-        height: h,
-        pixels,
-    }
+fn save_png(path: &Path, img: &Image) -> Res<()> {
+    fs::write(path, output::encode_png(img)?)?;
+    Ok(())
 }
 
-fn save_png(path: &Path, img: &Image) -> Res<()> {
-    let mut enc = png::Encoder::new(BufWriter::new(File::create(path)?), img.width, img.height);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()?.write_image_data(&img.pixels)?;
-    Ok(())
+/// `ANCHOxALTO` → lienzo fijo.
+fn parse_canvas(text: &str) -> Res<Canvas> {
+    let (w, h) = text
+        .to_ascii_lowercase()
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
+        .ok_or_else(|| format!("lienzo «{text}» inválido: usa ANCHOxALTO, p. ej. 120x160"))?;
+    Ok(Canvas::fixed(w, h))
 }
 
 fn run(cli: Cli) -> Res<()> {
@@ -324,7 +329,7 @@ fn run(cli: Cli) -> Res<()> {
                     spr.frame_count()
                 )
             })?;
-            let img = scale(&img, escala.clamp(1, 8));
+            let img = output::scale(&img, escala);
             save_png(&salida, &img)?;
             println!("{} ({}×{})", salida.display(), img.width, img.height);
         }
@@ -403,6 +408,10 @@ fn run(cli: Cli) -> Res<()> {
             accion,
             direccion,
             fotograma,
+            cabeza,
+            lienzo,
+            podio,
+            animar,
             escala,
         } => {
             let sex = match sexo.to_ascii_lowercase().as_str() {
@@ -410,11 +419,27 @@ fn run(cli: Cli) -> Res<()> {
                 "f" | "female" => Sex::Female,
                 otro => return Err(format!("sexo «{otro}» inválido: usa m o f").into()),
             };
+            let extension = salida
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            if !matches!(extension.as_str(), "png" | "webp" | "gif") {
+                return Err("la salida debe terminar en .png, .webp o .gif".into());
+            }
+            if animar && extension == "webp" {
+                return Err("WebP animado no está soportado: usa .png (APNG) o .gif".into());
+            }
+            let canvas = match (podio, lienzo) {
+                (true, _) => Canvas::podium(),
+                (false, Some(t)) => parse_canvas(&t)?,
+                (false, None) => Canvas::Crop,
+            };
             let chargen = Chargen::new(Client::open(&cliente)?)?;
             for aviso in chargen.warnings() {
                 eprintln!("aviso: {aviso}");
             }
-            let img = chargen.render(&Appearance {
+            let apariencia = Appearance {
                 job: clase,
                 sex,
                 hair_style: peinado,
@@ -430,14 +455,44 @@ fn run(cli: Cli) -> Res<()> {
                 action: accion,
                 direction: direccion,
                 frame: fotograma,
-            })?;
-            let img = scale(&img, escala.clamp(1, 8));
-            save_png(&salida, &img)?;
+                head_direction: cabeza,
+            };
+            let (datos, ancho, alto, fotogramas) = if animar || extension == "gif" {
+                let anim = if animar {
+                    chargen.animate(&apariencia, canvas)?
+                } else {
+                    let img = chargen.render_on(&apariencia, canvas)?;
+                    rochargen_render::Animation {
+                        frames: vec![img],
+                        delays_ms: vec![100],
+                    }
+                };
+                let anim = output::scale_animation(&anim, escala);
+                let (w, h) = (anim.frames[0].width, anim.frames[0].height);
+                let datos = if extension == "gif" {
+                    output::encode_gif(&anim)?
+                } else {
+                    output::encode_apng(&anim)?
+                };
+                (datos, w, h, anim.frames.len())
+            } else {
+                let img = output::scale(&chargen.render_on(&apariencia, canvas)?, escala);
+                let datos = if extension == "webp" {
+                    output::encode_webp(&img)?
+                } else {
+                    output::encode_png(&img)?
+                };
+                (datos, img.width, img.height, 1)
+            };
+            fs::write(&salida, &datos)?;
             println!(
-                "{} ({}×{}) · {} · {} accesorios en las tablas",
+                "{} ({}×{}, {} fotograma{}, {} bytes) · {} · {} accesorios en las tablas",
                 salida.display(),
-                img.width,
-                img.height,
+                ancho,
+                alto,
+                fotogramas,
+                if fotogramas == 1 { "" } else { "s" },
+                datos.len(),
                 rochargen_render::jobs::display_name(clase).unwrap_or("?"),
                 chargen.accessory_count()
             );

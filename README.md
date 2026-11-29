@@ -6,20 +6,23 @@ evolución de la idea de **ROChargen**: recibe la apariencia de un personaje
 para mostrar en la web, como en los rankings, el perfil o la ficha de la cuenta
 de juego de [rApanel](https://github.com/rApanel-dev/rapanel).
 
-> Estado: **en desarrollo (fase 2 en curso)**. Ya dibuja personajes
-> completos (cuerpo, cabeza, tintes y accesorios) desde el cliente real.
+> Estado: **en desarrollo (fase 3 terminada)**. Ya dibuja personajes
+> completos (cuerpo, cabeza, tintes, accesorios, arma, escudo, capa y sombra)
+> desde el cliente real, quietos o animados, en PNG, WebP, APNG o GIF.
 
 ## Objetivos
 
-- **Más definición**: salida a 1×, 2× y 3× con escalado *pixel art* (sin
-  borrosidad), PNG y WebP, y animaciones (caminar, atacar, sentarse).
+- **Más definición**: salida a 1× hasta 8× con escalado *pixel art* (sin
+  borrosidad), PNG y WebP, y animaciones en APNG y GIF (guardia, caminar,
+  atacar).
 - **Más contenido**: las 8 direcciones; todas las clases, incluidas 3.ª, 4.ª,
   Doram y monturas; tintes de pelo y de ropa; accesorios alto, medio y bajo;
   capas, armas y escudos con su orden de capas; monstruos y NPCs; cabeza sola
   para avatares; tarjeta de firma.
 - **Más formatos de cliente**: GRF 0x200 y 0x300, carpeta `data/` suelta y
   lectura por HTTP desde el *remote client* de roBrowser. Las tablas `.lub`
-  compiladas se leen con un intérprete Lua embebido.
+  se leen en texto sin ejecutar código; si un cliente solo las trae
+  compiladas, esa parte se omite con un aviso claro.
 - **API sin base de datos**: el servicio no se conecta a la base del juego.
   Recibe la apariencia por parámetros; el panel los arma desde la tabla `char`.
 - **Buenas prácticas**: caché por contenido con ETag, validación estricta de
@@ -39,8 +42,8 @@ evitar subirlas por error.
 | Pieza | Qué es |
 |---|---|
 | `rochargen-formats` | Librería: lee GRF, SPR, ACT, PAL, IMF y las tablas Lua del cliente (sin ejecutar código). Sin red ni base de datos. |
-| `rochargen` (CLI) | Herramienta de consola para inspeccionar el cliente y convertir sprites a PNG. |
-| `rochargen-render` | Composición del personaje: cuerpo, cabeza, tintes y accesorios encajados por sus anclajes. |
+| `rochargen` (CLI) | Herramienta de consola para inspeccionar el cliente, convertir sprites y dibujar personajes. |
+| `rochargen-render` | Composición del personaje (cuerpo, cabeza, tintes, accesorios, arma, escudo, capa y sombra, con el orden de capas del cliente), lienzo recortado o fijo, animaciones y salida en PNG, WebP, APNG y GIF. |
 | `rochargen-server` | *(fase 4)* Servicio HTTP para usar desde cualquier web: `<img src="…/character?…">`. |
 
 ## Fases
@@ -49,8 +52,8 @@ evitar subirlas por error.
 |---|---|
 | F0 ✅ | Repositorio, licencia, estructura y compilación en Docker |
 | F1 ✅ | Lectores: GRF 0x200 (con cifrado), cliente completo (`DATA.INI` + `data/`), SPR, ACT, PAL e IMF. Pendiente: GRF 0x300 |
-| F2 🔶 | Hecho: tablas Lua en texto, 51 clases, cuerpo, cabeza, tintes de pelo y ropa, accesorios alto/medio/bajo, 8 direcciones. Pendiente: arma, escudo, capa, sombra, orden de capas de espaldas (IMF) y `.lub` compilados |
-| F3 | Salida: PNG/WebP, escalado, recorte centrado y animaciones |
+| F2 ✅ | Composición: tablas Lua en texto (las funciones se saltan sin ejecutarse), 51 clases, cuerpo, cabeza, tintes, accesorios, arma, escudo, capa, sombra, 8 direcciones, orden de capas (IMF y tablas del cliente) y aviso para tablas compiladas |
+| F3 ✅ | Salida: PNG, WebP, APNG y GIF; escalado 1-8; lienzo recortado o fijo (podio); animaciones con lienzo común |
 | F4 | Servicio HTTP con caché, configuración por variables y Docker |
 | F5 | Integración con rApanel |
 | F6 | Documentación y versión 1.0 |
@@ -83,14 +86,31 @@ $C spr png "data\sprite\인간족\머리통\남\1_남.spr" 0 /salida/cabeza.png 
 
 ```bash
 $C personaje /salida/lord-knight.png --cliente /cliente \
-   --clase 4008 --peinado 5 --color-pelo 3 --arriba 706 --escala 3
+   --clase 4008 --peinado 5 --color-pelo 3 --arriba 706 \
+   --arma 2 --escudo 1 --capa 1 --podio --escala 2
+$C personaje /salida/lord-knight.gif --cliente /cliente \
+   --clase 4008 --peinado 5 --arma 2 --accion 1 --direccion 1 --animar
 $C clases /cliente        # qué clases tienen sprite en este cliente
 ```
 
-Parámetros: `--clase` (ID de rAthena), `--sexo m|f`, `--peinado`, `--color-pelo`,
-`--color-ropa`, `--arriba`/`--medio`/`--abajo` (IDs de vista de los accesorios),
-`--accion` (0 parado, 1 caminando, 2 sentado), `--direccion` (0-7), `--fotograma`
-y `--escala`. Son los mismos datos que guarda la tabla `char` de rAthena.
+**Apariencia** (los mismos datos que guarda la tabla `char` de rAthena):
+`--clase` (ID de rAthena), `--sexo m|f`, `--peinado`, `--color-pelo`,
+`--color-ropa`, `--arriba`/`--medio`/`--abajo` (IDs de vista de los
+accesorios), `--arma`, `--escudo` y `--capa` (IDs de vista), `--sin-sombra`.
+
+**Pose:** `--accion` (0 parado, 1 caminando, 2 sentado, 3 recogiendo, **4 en
+guardia, la pose por defecto**, 5 atacando…), `--direccion` (0-7),
+`--fotograma` y `--cabeza` (0-2: hacia dónde mira la cabeza parado o
+sentado). El cliente oculta el arma y el escudo con el personaje parado: se
+ven en guardia y al atacar.
+
+**Salida:** el formato sale de la extensión: `.png`, `.webp` (sin pérdida) o
+`.gif`. Con `--animar` se dibujan todos los fotogramas de la acción, con sus
+demoras, en APNG (`.png`) o GIF (`.gif`). El GIF tiene transparencia de 1 bit:
+la sombra se dibuja con un punteado. `--escala 1-8` agranda píxel a píxel.
+Sin más opciones, la imagen se recorta al contenido; `--lienzo 120x160` usa
+un lienzo fijo con los pies centrados, y `--podio` usa 180×150 con los pies en
+el mismo punto, para que varias figuras queden alineadas.
 
 ## Pruebas
 

@@ -10,6 +10,9 @@ publish.workspace = true
 
 [dependencies]
 rochargen-formats.workspace = true
+png.workspace = true
+image-webp.workspace = true
+gif.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true

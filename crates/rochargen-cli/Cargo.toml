@@ -16,4 +16,3 @@ path = "src/main.rs"
 rochargen-formats.workspace = true
 rochargen-render.workspace = true
 clap.workspace = true
-png.workspace = true

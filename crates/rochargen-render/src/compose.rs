@@ -18,6 +18,15 @@
 //! 7. Cabeza y accesorios (bajo, medio y alto), si van delante.
 //! 8. Arma.
 //! 9. Escudo, si el personaje mira hacia adelante.
+//!
+//! **Poses quietas:** en «parado» y «sentado» los fotogramas del ACT no son
+//! una animación, sino hacia dónde mira la cabeza (al frente o a cada lado).
+//! Por eso esas poses usan [`Appearance::head_direction`] y no se animan.
+//!
+//! **Lienzo:** [`Canvas::Crop`] recorta al contenido; [`Canvas::Fixed`] deja
+//! los pies siempre en el mismo punto, para que varias figuras (un podio)
+//! queden alineadas. En una animación todos los fotogramas comparten el
+//! lienzo, para que el personaje no «salte».
 
 use rochargen_formats::act::{Act, Anchor, Layer, Motion};
 use rochargen_formats::imf::Imf;
@@ -51,6 +60,15 @@ pub mod action {
     pub const WALK: u32 = 1;
     pub const SIT: u32 = 2;
     pub const PICKUP: u32 = 3;
+    /// En guardia: la pose por defecto, porque muestra el arma y el escudo
+    /// (el cliente los oculta con el personaje parado).
+    pub const READY: u32 = 4;
+    pub const ATTACK: u32 = 5;
+
+    /// ¿Pose quieta, donde los fotogramas son la dirección de la cabeza?
+    pub fn is_still(action: u32) -> bool {
+        matches!(action, STAND | SIT)
+    }
 }
 
 /// Apariencia de un personaje: lo que guarda la tabla `char` de rAthena.
@@ -73,12 +91,15 @@ pub struct Appearance {
     pub robe: u32,
     /// Dibujar la sombra bajo los pies.
     pub shadow: bool,
-    /// Acción base (ver [`action`]).
+    /// Acción base (ver [`action`]). Por defecto, en guardia.
     pub action: u32,
     /// Dirección 0-7 (0 = mirando al frente).
     pub direction: u8,
-    /// Fotograma dentro de la acción.
+    /// Fotograma dentro de la acción (no se usa en las poses quietas).
     pub frame: u32,
+    /// Hacia dónde mira la cabeza en las poses quietas (parado y sentado):
+    /// 0 = al frente, 1 y 2 = a cada lado.
+    pub head_direction: u8,
 }
 
 impl Default for Appearance {
@@ -96,17 +117,111 @@ impl Default for Appearance {
             shield: 0,
             robe: 0,
             shadow: true,
-            action: action::STAND,
+            action: action::READY,
             direction: 0,
             frame: 0,
+            head_direction: 0,
         }
     }
+}
+
+impl Appearance {
+    /// Fotograma que se dibuja cuando no se anima.
+    fn still_frame(&self) -> u32 {
+        if action::is_still(self.action) {
+            u32::from(self.head_direction % 3)
+        } else {
+            self.frame
+        }
+    }
+}
+
+/// Dónde se dibuja el personaje.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Canvas {
+    /// Ajustado al contenido, con un píxel de margen.
+    Crop,
+    /// Tamaño fijo, con los pies (el origen del cuerpo) en `(feet_x, feet_y)`.
+    /// Lo que quede fuera del lienzo se corta.
+    Fixed {
+        width: u32,
+        height: u32,
+        feet_x: i32,
+        feet_y: i32,
+    },
+}
+
+impl Canvas {
+    /// Lado máximo de un lienzo fijo, en píxeles.
+    pub const MAX_SIDE: u32 = 2048;
+
+    /// Lienzo fijo con los pies centrados y a un octavo del alto desde abajo
+    /// (deja lugar para la sombra).
+    pub fn fixed(width: u32, height: u32) -> Self {
+        Canvas::Fixed {
+            width,
+            height,
+            feet_x: (width / 2) as i32,
+            feet_y: (height - height / 8) as i32,
+        }
+    }
+
+    /// Lienzo del podio de rApanel (180×150, pies en 90, 132). Medido con el
+    /// cliente real: en guardia, una lanza llega a ±85 px de los pies y un
+    /// sombrero a 92 px hacia arriba; queda margen para accesorios altos.
+    pub fn podium() -> Self {
+        Canvas::fixed(PODIUM_WIDTH, PODIUM_HEIGHT)
+    }
+
+    fn check(self) -> Result<()> {
+        if let Canvas::Fixed { width, height, .. } = self {
+            if !(1..=Self::MAX_SIDE).contains(&width) || !(1..=Self::MAX_SIDE).contains(&height) {
+                return Err(Error::Format {
+                    format: "LIENZO",
+                    detail: format!(
+                        "{width}×{height}: cada lado debe ir de 1 a {}",
+                        Self::MAX_SIDE
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Tamaño del lienzo del podio (ver [`Canvas::podium`]).
+pub const PODIUM_WIDTH: u32 = 180;
+pub const PODIUM_HEIGHT: u32 = 150;
+
+/// Máximo de fotogramas de una animación.
+pub const MAX_FRAMES: usize = 64;
+
+/// Una animación: fotogramas del mismo tamaño y la demora de cada uno.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Animation {
+    pub frames: Vec<Image>,
+    pub delays_ms: Vec<u32>,
 }
 
 struct Part {
     sprite: Sprite,
     act: Act,
     palette: Option<Palette>,
+}
+
+/// Las partes de un personaje ya leídas del cliente.
+struct Loaded {
+    body: Part,
+    head: Part,
+    gears: Vec<Part>,
+    weapon: Option<Part>,
+    shield: Option<Part>,
+    robe: Option<Part>,
+    shadow: Option<Part>,
+    imf: Option<Imf>,
+    /// Índice de acción en el ACT: acción base × 8 + dirección.
+    action: usize,
+    direction: u8,
 }
 
 /// Una capa lista para dibujar.
@@ -183,14 +298,59 @@ impl Chargen {
         }
     }
 
-    /// Dibuja el personaje. La imagen sale recortada a su contenido, con un
-    /// píxel de margen.
+    /// Dibuja el personaje recortado a su contenido, con un píxel de margen.
     pub fn render(&self, a: &Appearance) -> Result<Image> {
+        self.render_on(a, Canvas::Crop)
+    }
+
+    /// Dibuja un fotograma del personaje en el lienzo indicado.
+    pub fn render_on(&self, a: &Appearance, canvas: Canvas) -> Result<Image> {
+        canvas.check()?;
+        let loaded = self.load(a)?;
+        let layers = self.layers(&loaded, a, a.still_frame())?;
+        Ok(draw_all(&[layers], canvas).remove(0))
+    }
+
+    /// Dibuja todos los fotogramas de la acción, con sus demoras (las del
+    /// ACT del cuerpo) y un lienzo común. Las poses quietas dan un solo
+    /// fotograma.
+    pub fn animate(&self, a: &Appearance, canvas: Canvas) -> Result<Animation> {
+        canvas.check()?;
+        let loaded = self.load(a)?;
+        let (frames, delay) = if action::is_still(a.action) {
+            (vec![a.still_frame()], 0.0)
+        } else {
+            let act = &loaded.body.act;
+            let body = act
+                .actions
+                .get(loaded.action)
+                .or_else(|| act.actions.get(loaded.action % 8))
+                .ok_or_else(|| Error::NotFound(format!("acción {}", loaded.action)))?;
+            let count = body.motions.len().clamp(1, MAX_FRAMES) as u32;
+            ((0..count).collect(), body.delay_ms)
+        };
+        let sets = frames
+            .iter()
+            .map(|&f| self.layers(&loaded, a, f))
+            .collect::<Result<Vec<_>>>()?;
+        let images = draw_all(&sets, canvas);
+        let delay = if delay.is_finite() {
+            delay.round().clamp(10.0, 10_000.0) as u32
+        } else {
+            100
+        };
+        Ok(Animation {
+            delays_ms: vec![delay; images.len()],
+            frames: images,
+        })
+    }
+
+    /// Lee del cliente todas las partes del personaje.
+    fn load(&self, a: &Appearance) -> Result<Loaded> {
         let job = jobs::sprite_name(a.job)
             .ok_or_else(|| Error::NotFound(format!("clase {} sin sprite conocido", a.job)))?;
         let s = a.sex.folder();
         let direction = a.direction % 8;
-        let action = (a.action * 8 + u32::from(direction)) as usize;
 
         let body_palette = (a.clothes_color > 0)
             .then(|| format!("data\\palette\\몸\\{job}_{s}_{}.pal", a.clothes_color));
@@ -246,14 +406,36 @@ impl Chargen {
         )?;
         let shadow = self.optional_part(a.shadow.then(|| "data\\sprite\\shadow".to_string()))?;
 
-        let (body_motion, body_frame) = pick_motion(&body.act, action, a.frame)?;
+        let imf_path = format!("data\\imf\\{job}_{s}.imf");
+        let imf = if self.client.exists(&imf_path) {
+            Some(Imf::parse(&self.client.read(&imf_path)?)?)
+        } else {
+            None
+        };
+
+        Ok(Loaded {
+            body,
+            head,
+            gears,
+            weapon,
+            shield,
+            robe,
+            shadow,
+            imf,
+            action: (a.action * 8 + u32::from(direction)) as usize,
+            direction,
+        })
+    }
+
+    /// Las capas de un fotograma, en orden de dibujo.
+    fn layers(&self, l: &Loaded, a: &Appearance, frame: u32) -> Result<Vec<Placed>> {
+        let action = l.action;
+        let (body_motion, body_frame) = pick_motion(&l.body.act, action, frame)?;
         let body_anchor = body_motion.anchors.first().copied();
 
         // ¿Cabeza detrás del cuerpo? El IMF da una prioridad por capa (0 =
         // cuerpo, 1 = cabeza): la de mayor prioridad se dibuja primero.
-        let imf_path = format!("data\\imf\\{job}_{s}.imf");
-        let head_behind = if self.client.exists(&imf_path) {
-            let imf = Imf::parse(&self.client.read(&imf_path)?)?;
+        let head_behind = l.imf.as_ref().is_some_and(|imf| {
             match (
                 imf.entry(0, action, body_frame),
                 imf.entry(1, action, body_frame),
@@ -261,10 +443,8 @@ impl Chargen {
                 (Some(b), Some(h)) => h.priority > b.priority,
                 _ => false,
             }
-        } else {
-            false
-        };
-        let shield_behind = (2..=5).contains(&direction);
+        });
+        let shield_behind = (2..=5).contains(&l.direction);
         let robe_on_top =
             self.tables
                 .robe_on_top(a.robe, a.sex == Sex::Female, a.job, action, body_frame);
@@ -276,39 +456,38 @@ impl Chargen {
             place(out, part, motion, offset);
             Ok::<(), Error>(())
         };
-        let heads = std::iter::once(&head).chain(gears.iter());
+        let heads = std::iter::once(&l.head).chain(l.gears.iter());
 
-        if let Some(p) = &shadow {
+        if let Some(p) = &l.shadow {
             put(&mut placed, p, 0, 0)?;
         }
-        if let Some(p) = robe.as_ref().filter(|_| !robe_on_top) {
-            put(&mut placed, p, action, a.frame)?;
+        if let Some(p) = l.robe.as_ref().filter(|_| !robe_on_top) {
+            put(&mut placed, p, action, frame)?;
         }
-        if let Some(p) = shield.as_ref().filter(|_| shield_behind) {
-            put(&mut placed, p, action, a.frame)?;
+        if let Some(p) = l.shield.as_ref().filter(|_| shield_behind) {
+            put(&mut placed, p, action, frame)?;
         }
         if head_behind {
             for p in heads.clone() {
-                put(&mut placed, p, action, a.frame)?;
+                put(&mut placed, p, action, frame)?;
             }
         }
-        place(&mut placed, &body, body_motion, (0, 0));
-        if let Some(p) = robe.as_ref().filter(|_| robe_on_top) {
-            put(&mut placed, p, action, a.frame)?;
+        place(&mut placed, &l.body, body_motion, (0, 0));
+        if let Some(p) = l.robe.as_ref().filter(|_| robe_on_top) {
+            put(&mut placed, p, action, frame)?;
         }
         if !head_behind {
             for p in heads {
-                put(&mut placed, p, action, a.frame)?;
+                put(&mut placed, p, action, frame)?;
             }
         }
-        if let Some(p) = &weapon {
-            put(&mut placed, p, action, a.frame)?;
+        if let Some(p) = &l.weapon {
+            put(&mut placed, p, action, frame)?;
         }
-        if let Some(p) = shield.as_ref().filter(|_| !shield_behind) {
-            put(&mut placed, p, action, a.frame)?;
+        if let Some(p) = l.shield.as_ref().filter(|_| !shield_behind) {
+            put(&mut placed, p, action, frame)?;
         }
-
-        Ok(compose(&placed))
+        Ok(placed)
     }
 }
 
@@ -399,23 +578,43 @@ fn bounds(p: &Placed) -> (f32, f32, f32, f32) {
     b
 }
 
-/// Dibuja todas las capas en un lienzo del tamaño justo.
-fn compose(layers: &[Placed]) -> Image {
-    if layers.is_empty() {
-        return Image {
-            width: 1,
-            height: 1,
-            pixels: vec![0; 4],
-        };
-    }
-    let mut b = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for p in layers {
-        let (x0, y0, x1, y1) = bounds(p);
-        b = (b.0.min(x0), b.1.min(y0), b.2.max(x1), b.3.max(y1));
-    }
-    let (ox, oy) = (b.0.floor() - 1.0, b.1.floor() - 1.0);
-    let width = (b.2.ceil() - ox + 1.0) as u32;
-    let height = (b.3.ceil() - oy + 1.0) as u32;
+/// Dibuja varios fotogramas en un lienzo común. Con [`Canvas::Crop`] el
+/// lienzo abarca el contenido de todos los fotogramas.
+fn draw_all(sets: &[Vec<Placed>], canvas: Canvas) -> Vec<Image> {
+    let (ox, oy, width, height) = match canvas {
+        Canvas::Fixed {
+            width,
+            height,
+            feet_x,
+            feet_y,
+        } => (-(feet_x as f32), -(feet_y as f32), width, height),
+        Canvas::Crop => {
+            let mut b = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for p in sets.iter().flatten() {
+                let (x0, y0, x1, y1) = bounds(p);
+                b = (b.0.min(x0), b.1.min(y0), b.2.max(x1), b.3.max(y1));
+            }
+            if b.0 > b.2 {
+                (0.0, 0.0, 1, 1)
+            } else {
+                let (ox, oy) = (b.0.floor() - 1.0, b.1.floor() - 1.0);
+                (
+                    ox,
+                    oy,
+                    (b.2.ceil() - ox + 1.0) as u32,
+                    (b.3.ceil() - oy + 1.0) as u32,
+                )
+            }
+        }
+    };
+    sets.iter()
+        .map(|layers| draw(layers, ox, oy, width, height))
+        .collect()
+}
+
+/// Dibuja las capas en un lienzo de `width`×`height` cuyo píxel (0, 0)
+/// corresponde al punto (`ox`, `oy`) del personaje. Lo que cae fuera se corta.
+fn draw(layers: &[Placed], ox: f32, oy: f32, width: u32, height: u32) -> Image {
     let mut canvas = vec![0f32; (width * height * 4) as usize];
 
     for p in layers {
@@ -427,8 +626,8 @@ fn compose(layers: &[Placed]) -> Image {
             (y0 - oy).floor().max(0.0) as u32,
         );
         let (cx1, cy1) = (
-            ((x1 - ox).ceil() as u32).min(width),
-            ((y1 - oy).ceil() as u32).min(height),
+            ((x1 - ox).ceil().max(0.0) as u32).min(width),
+            ((y1 - oy).ceil().max(0.0) as u32).min(height),
         );
 
         for y in cy0..cy1 {
@@ -531,6 +730,35 @@ mod tests {
         d.extend_from_slice(&0u32.to_le_bytes()); // eventos
         for _ in 0..n {
             d.extend_from_slice(&4.0f32.to_le_bytes()); // demora
+        }
+        d
+    }
+
+    /// ACT 2.3 con `n` acciones de `m` fotogramas; en el fotograma `k` la
+    /// capa va en (`k × paso`, 0). Demora: 100 ms.
+    fn act_m(anchor: (i32, i32), n: u16, m: u32, paso: i32) -> Vec<u8> {
+        let mut d = b"AC".to_vec();
+        d.extend_from_slice(&[3, 2]);
+        d.extend_from_slice(&n.to_le_bytes());
+        d.extend_from_slice(&[0u8; 10]);
+        for _ in 0..n {
+            d.extend_from_slice(&m.to_le_bytes());
+            for k in 0..m as i32 {
+                d.extend_from_slice(&[0u8; 32]);
+                d.extend_from_slice(&1u32.to_le_bytes());
+                for v in [k * paso, 0, 0, 0] {
+                    d.extend_from_slice(&v.to_le_bytes());
+                }
+                d.extend_from_slice(&[255, 255, 255, 255]);
+                d.extend_from_slice(&1.0f32.to_le_bytes());
+                for v in [0i32, 0, -1, 1, 0, anchor.0, anchor.1, 0] {
+                    d.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        d.extend_from_slice(&0u32.to_le_bytes());
+        for _ in 0..n {
+            d.extend_from_slice(&4.0f32.to_le_bytes());
         }
         d
     }
@@ -781,6 +1009,7 @@ mod tests {
             let img = g
                 .render(&Appearance {
                     robe: 1,
+                    action: action::STAND,
                     direction: direccion,
                     ..Appearance::default()
                 })
@@ -796,7 +1025,12 @@ mod tests {
             // Cabeza con el mismo anclaje del cuerpo: se tapan entre sí.
             let mut files = base((0, -10));
             files.push(("data\\imf\\초보자_남.imf".into(), imf(1 - cabeza, cabeza)));
-            let img = generador(files).render(&Appearance::default()).unwrap();
+            let img = generador(files)
+                .render(&Appearance {
+                    action: action::STAND,
+                    ..Appearance::default()
+                })
+                .unwrap();
             assert_eq!(tiene(&img, ROJO), detras);
             assert_eq!(tiene(&img, AZUL), !detras);
         }
@@ -872,5 +1106,110 @@ mod tests {
             })
             .unwrap();
         assert!(tiene(&img, VERDE));
+    }
+
+    /// Cuerpo que se mueve 3 píxeles a la derecha en cada uno de sus 4
+    /// fotogramas, en las 40 acciones (5 poses × 8 direcciones).
+    fn base_animada() -> Vec<(String, Vec<u8>)> {
+        let mut files = base((0, 0));
+        files[1].1 = act_m((0, -10), 40, 4, 3);
+        files[3].1 = act_m((0, 0), 40, 4, 3);
+        files
+    }
+
+    #[test]
+    fn la_animacion_tiene_todos_los_fotogramas_en_un_lienzo_comun() {
+        let g = generador(base_animada());
+        let anim = g.animate(&Appearance::default(), Canvas::Crop).unwrap();
+        assert_eq!(anim.frames.len(), 4);
+        assert_eq!(anim.delays_ms, vec![100; 4]);
+        let (w, h) = (anim.frames[0].width, anim.frames[0].height);
+        assert!(anim.frames.iter().all(|f| (f.width, f.height) == (w, h)));
+        // 2 px de cuerpo + 9 px de recorrido + 2 de margen.
+        assert_eq!(w, 13);
+        // El cuerpo avanza: la primera columna roja cambia de fotograma a fotograma.
+        let columna = |img: &Image| {
+            (0..img.width).find(|&x| {
+                (0..img.height).any(|y| {
+                    let i = ((y * img.width + x) * 4) as usize;
+                    img.pixels[i..i + 3] == ROJO && img.pixels[i + 3] == 255
+                })
+            })
+        };
+        let cols: Vec<_> = anim.frames.iter().map(|f| columna(f).unwrap()).collect();
+        assert_eq!(cols, vec![1, 4, 7, 10]);
+    }
+
+    #[test]
+    fn las_poses_quietas_no_se_animan_y_usan_la_direccion_de_la_cabeza() {
+        let g = generador(base_animada());
+        let quieto = Appearance {
+            action: action::STAND,
+            head_direction: 2,
+            ..Appearance::default()
+        };
+        let anim = g.animate(&quieto, Canvas::Crop).unwrap();
+        assert_eq!(anim.frames.len(), 1);
+        // La dirección de la cabeza elige el fotograma 2, igual que frame = 2.
+        let esperado = g
+            .render(&Appearance {
+                action: action::WALK,
+                frame: 2,
+                ..Appearance::default()
+            })
+            .unwrap();
+        assert_eq!(anim.frames[0], esperado);
+        // En las poses quietas, `frame` no cuenta.
+        let otro = g
+            .render(&Appearance {
+                frame: 1,
+                ..quieto.clone()
+            })
+            .unwrap();
+        assert_eq!(otro, esperado);
+    }
+
+    #[test]
+    fn el_lienzo_fijo_deja_los_pies_en_su_lugar_y_corta_lo_que_sobra() {
+        let g = generador(base((0, 0)));
+        let lienzo = Canvas::Fixed {
+            width: 10,
+            height: 20,
+            feet_x: 5,
+            feet_y: 15,
+        };
+        let img = g.render_on(&Appearance::default(), lienzo).unwrap();
+        assert_eq!((img.width, img.height), (10, 20));
+        // El cuerpo (2×2, centrado en el origen) ocupa los píxeles 4-5.
+        let px = |x: u32, y: u32| {
+            let i = ((y * img.width + x) * 4) as usize;
+            img.pixels[i..i + 4].to_vec()
+        };
+        assert_eq!(px(4, 14), vec![255, 0, 0, 255]);
+        assert_eq!(px(5, 15), vec![255, 0, 0, 255]);
+        assert_eq!(px(6, 16)[3], 0);
+
+        // Con los pies fuera del lienzo no se dibuja nada, y no falla.
+        let fuera = Canvas::Fixed {
+            width: 10,
+            height: 10,
+            feet_x: -500,
+            feet_y: 900,
+        };
+        let img = g.render_on(&Appearance::default(), fuera).unwrap();
+        assert!(img.pixels.chunks_exact(4).all(|p| p[3] == 0));
+
+        for malo in [Canvas::fixed(0, 10), Canvas::fixed(10, 4096)] {
+            assert!(g.render_on(&Appearance::default(), malo).is_err());
+        }
+        assert_eq!(
+            Canvas::podium(),
+            Canvas::Fixed {
+                width: PODIUM_WIDTH,
+                height: PODIUM_HEIGHT,
+                feet_x: (PODIUM_WIDTH / 2) as i32,
+                feet_y: (PODIUM_HEIGHT - PODIUM_HEIGHT / 8) as i32,
+            }
+        );
     }
 }

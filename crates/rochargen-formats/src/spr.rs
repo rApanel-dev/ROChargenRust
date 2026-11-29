@@ -41,7 +41,7 @@ pub struct Sprite {
 }
 
 /// Imagen lista para usar: RGBA de arriba hacia abajo.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
