@@ -79,7 +79,19 @@ enum Cmd {
         /// ID de vista del accesorio bajo.
         #[arg(long, default_value_t = 0)]
         abajo: u32,
-        /// Acción: 0 parado, 1 caminando, 2 sentado.
+        /// ID de vista del arma (columna `weapon` de rAthena).
+        #[arg(long, default_value_t = 0)]
+        arma: u32,
+        /// ID de vista del escudo (columna `shield`).
+        #[arg(long, default_value_t = 0)]
+        escudo: u32,
+        /// ID de vista de la capa o prenda de espalda (columna `robe`).
+        #[arg(long, default_value_t = 0)]
+        capa: u32,
+        /// No dibujar la sombra.
+        #[arg(long)]
+        sin_sombra: bool,
+        /// Acción: 0 parado, 1 caminando, 2 sentado, 3 recogiendo.
         #[arg(long, default_value_t = 0)]
         accion: u32,
         /// Dirección 0-7 (0 = de frente).
@@ -384,6 +396,10 @@ fn run(cli: Cli) -> Res<()> {
             arriba,
             medio,
             abajo,
+            arma,
+            escudo,
+            capa,
+            sin_sombra,
             accion,
             direccion,
             fotograma,
@@ -395,6 +411,9 @@ fn run(cli: Cli) -> Res<()> {
                 otro => return Err(format!("sexo «{otro}» inválido: usa m o f").into()),
             };
             let chargen = Chargen::new(Client::open(&cliente)?)?;
+            for aviso in chargen.warnings() {
+                eprintln!("aviso: {aviso}");
+            }
             let img = chargen.render(&Appearance {
                 job: clase,
                 sex,
@@ -404,6 +423,10 @@ fn run(cli: Cli) -> Res<()> {
                 head_top: arriba,
                 head_mid: medio,
                 head_bottom: abajo,
+                weapon: arma,
+                shield: escudo,
+                robe: capa,
+                shadow: !sin_sombra,
                 action: accion,
                 direction: direccion,
                 frame: fotograma,

@@ -14,8 +14,14 @@
 //! funciones ni bucles, no accede a archivos ni a la red, y limita el tamaño y
 //! la profundidad. Cualquier otra construcción devuelve un error.
 //!
+//! Algunos archivos del cliente mezclan tablas con funciones (por ejemplo,
+//! `2dlayerdir_f.lub`). [`LuaTables::load_data`] lee sus tablas y **salta** las
+//! funciones sin ejecutarlas: solo cuenta sus bloques hasta el `end` que las
+//! cierra.
+//!
 //! Los textos vienen en CP949 (coreano) y se convierten a UTF-8. Los `.lub`
-//! compilados (bytecode de Lua) todavía no están soportados.
+//! compilados (bytecode de Lua) no se leen: devuelven
+//! [`Error::UnsupportedVersion`] con un mensaje que pide la versión en texto.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -277,6 +283,13 @@ struct Parser<'a, 'g> {
     lex: Lexer<'a>,
     tok: Tok,
     globals: &'g mut HashMap<String, Value>,
+    /// Saltar las definiciones de funciones en vez de rechazarlas.
+    skip_functions: bool,
+}
+
+/// ¿Es una tabla Lua compilada (bytecode)?
+pub fn is_compiled(source: &[u8]) -> bool {
+    source.starts_with(b"\x1bLua")
 }
 
 impl LuaTables {
@@ -287,10 +300,21 @@ impl LuaTables {
     /// Lee un archivo y agrega sus asignaciones. Puede referirse a tablas de
     /// archivos leídos antes (por ejemplo, `accname.lub` usa `ACCESSORY_IDs`).
     pub fn load(&mut self, source: &[u8]) -> Result<()> {
-        if source.starts_with(b"\x1bLua") {
+        self.parse(source, false)
+    }
+
+    /// Como [`load`](Self::load), pero salta las funciones (`function … end`)
+    /// sin ejecutarlas. Lo demás (llamadas, bucles, `if` sueltos) sigue
+    /// siendo un error.
+    pub fn load_data(&mut self, source: &[u8]) -> Result<()> {
+        self.parse(source, true)
+    }
+
+    fn parse(&mut self, source: &[u8], skip_functions: bool) -> Result<()> {
+        if is_compiled(source) {
             return Err(Error::UnsupportedVersion {
                 format: "LUA",
-                version: "Lua compilado (bytecode): todavía no soportado".into(),
+                version: "tabla compilada (bytecode de Lua); hace falta la versión en texto".into(),
             });
         }
         if source.len() > MAX_SOURCE {
@@ -306,6 +330,7 @@ impl LuaTables {
             lex,
             tok,
             globals: &mut self.globals,
+            skip_functions,
         };
         p.chunk()
     }
@@ -357,6 +382,9 @@ impl Parser<'_, '_> {
         let Tok::Name(root) = self.advance()? else {
             return Err(self.err("solo se admiten asignaciones de datos"));
         };
+        if root == "function" && self.skip_functions {
+            return self.skip_function();
+        }
         if matches!(
             root.as_str(),
             "function" | "if" | "for" | "while" | "return" | "do" | "repeat"
@@ -415,6 +443,34 @@ impl Parser<'_, '_> {
         }
         target.insert(last, value);
         Ok(())
+    }
+
+    /// Salta una función ya empezada (después de `function`) hasta su `end`.
+    /// Solo cuenta bloques: `function`, `if`, `do` y `repeat` abren; `end` y
+    /// `until` cierran (`while` y `for` abren con su `do`).
+    fn skip_function(&mut self) -> Result<()> {
+        let mut depth = 1usize;
+        loop {
+            match self.advance()? {
+                Tok::Name(n) => match n.as_str() {
+                    "function" | "if" | "do" | "repeat" => {
+                        depth += 1;
+                        if depth > MAX_DEPTH {
+                            return Err(self.err("bloques anidados demasiado profundos"));
+                        }
+                    }
+                    "end" | "until" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok(());
+                        }
+                    }
+                    _ => {}
+                },
+                Tok::Eof => return Err(self.err("función sin «end»")),
+                _ => {}
+            }
+        }
     }
 
     fn expr(&mut self, depth: usize) -> Result<Value> {
@@ -576,6 +632,36 @@ mod tests {
         assert!(lt
             .load(b"x = {{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}")
             .is_err());
+    }
+
+    #[test]
+    fn load_data_salta_funciones_sin_ejecutarlas() {
+        let src = br#"
+            A = { x = 1 }
+            function F(i)
+                if A[i] == nil then return "" end
+                local idx = 1
+                while A[idx] ~= nil do idx = idx + 1 end
+                for k, v in ipairs(A) do if v then return v end end
+                repeat idx = idx - 1 until idx == 0
+                return function() return 1 end
+            end
+            local function G() os.execute("x") end
+            B = { y = A.x }
+        "#;
+        let mut lt = LuaTables::new();
+        assert!(lt.load(src).is_err(), "load sigue siendo estricto");
+        let mut lt = LuaTables::new();
+        lt.load_data(src).unwrap();
+        let b = lt.table("B").unwrap();
+        assert_eq!(b.get(&Key::Str("y".into())), Some(&Value::Num(1.0)));
+        assert!(lt.get("F").is_none() && lt.get("G").is_none());
+
+        let mut lt = LuaTables::new();
+        assert!(lt.load_data(b"function f() if x then").is_err(), "sin end");
+        assert!(lt.load_data(b"os.execute('rm -rf /')").is_err());
+        assert!(lt.load_data(b"\x1bLuaQ\x00").is_err());
+        assert!(is_compiled(b"\x1bLuaQ\x00"));
     }
 
     #[test]

@@ -11,6 +11,8 @@
 //!     hair_style: 5,
 //!     hair_color: 3,
 //!     head_top: 706,       // ID de vista del accesorio
+//!     weapon: 2,           // ID de vista del arma (espada)
+//!     shield: 1,           // Guard
 //!     ..Appearance::default()
 //! })?;
 //! # Ok::<(), rochargen_formats::Error>(())
@@ -18,6 +20,7 @@
 
 pub mod compose;
 pub mod jobs;
+pub mod tables;
 
 pub use compose::{action, Appearance, Chargen, Sex};
 pub use rochargen_formats::spr::Image;

@@ -1,31 +1,33 @@
-//! Composición de un personaje: cuerpo + cabeza + accesorios.
+//! Composición de un personaje: sombra, capa, escudo, cuerpo, cabeza,
+//! accesorios y arma.
 //!
 //! Cada parte tiene su SPR (imágenes) y su ACT (dónde va cada imagen en cada
-//! fotograma). Las partes se encajan con los **puntos de anclaje**: la cabeza
-//! y los accesorios se desplazan `anclaje del cuerpo − anclaje de la parte`.
-//! Cada capa del ACT se dibuja centrada en su posición, con espejo, escala,
-//! rotación y color.
+//! fotograma). Las partes se encajan con los **puntos de anclaje**: cada parte
+//! se desplaza `anclaje del cuerpo − anclaje de la parte` (si no tiene
+//! anclaje, va en el origen del cuerpo). Cada capa del ACT se dibuja centrada
+//! en su posición, con espejo, escala, rotación y color.
 //!
-//! Orden de dibujo (de atrás hacia adelante): cuerpo, cabeza, accesorio bajo,
-//! medio y alto. El orden especial de algunas direcciones (IMF y capas
-//! detrás del cuerpo) llega en una fase posterior.
-
-use std::collections::HashMap;
+//! Orden de dibujo, de atrás hacia adelante:
+//!
+//! 1. Sombra.
+//! 2. Capa, si en este fotograma va detrás (tablas `_new_*layerdir`).
+//! 3. Escudo, si el personaje mira hacia atrás (direcciones 2 a 5).
+//! 4. Cabeza y accesorios, si el IMF de la clase los manda detrás del cuerpo.
+//! 5. Cuerpo.
+//! 6. Capa, si va delante.
+//! 7. Cabeza y accesorios (bajo, medio y alto), si van delante.
+//! 8. Arma.
+//! 9. Escudo, si el personaje mira hacia adelante.
 
 use rochargen_formats::act::{Act, Anchor, Layer, Motion};
-use rochargen_formats::luatable::{Key, LuaTables};
+use rochargen_formats::imf::Imf;
 use rochargen_formats::pal::Palette;
 use rochargen_formats::spr::{Image, Sprite};
 use rochargen_formats::vfs::Client;
 use rochargen_formats::{Error, Result};
 
 use crate::jobs;
-
-/// Carpetas donde el cliente guarda sus tablas de datos, por prioridad.
-const DATAINFO: [&str; 2] = [
-    "data\\luafiles514\\lua files\\datainfo\\",
-    "data\\lua files\\datainfo\\",
-];
+use crate::tables::Tables;
 
 /// Sexo del personaje (define las carpetas de los sprites).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -48,6 +50,7 @@ pub mod action {
     pub const STAND: u32 = 0;
     pub const WALK: u32 = 1;
     pub const SIT: u32 = 2;
+    pub const PICKUP: u32 = 3;
 }
 
 /// Apariencia de un personaje: lo que guarda la tabla `char` de rAthena.
@@ -62,6 +65,14 @@ pub struct Appearance {
     pub head_top: u32,
     pub head_mid: u32,
     pub head_bottom: u32,
+    /// ID de vista del arma (columna `weapon`; 0 = sin arma).
+    pub weapon: u32,
+    /// ID de vista del escudo (columna `shield`; 0 = sin escudo).
+    pub shield: u32,
+    /// ID de vista de la capa o prenda de espalda (columna `robe`; 0 = ninguna).
+    pub robe: u32,
+    /// Dibujar la sombra bajo los pies.
+    pub shadow: bool,
     /// Acción base (ver [`action`]).
     pub action: u32,
     /// Dirección 0-7 (0 = mirando al frente).
@@ -81,6 +92,10 @@ impl Default for Appearance {
             head_top: 0,
             head_mid: 0,
             head_bottom: 0,
+            weapon: 0,
+            shield: 0,
+            robe: 0,
+            shadow: true,
             action: action::STAND,
             direction: 0,
             frame: 0,
@@ -109,31 +124,35 @@ struct Placed {
 /// El generador: un cliente abierto y sus tablas ya leídas.
 pub struct Chargen {
     client: Client,
-    accessories: HashMap<i64, String>,
+    tables: Tables,
 }
 
 impl Chargen {
-    /// Abre el generador sobre un cliente: lee las tablas de accesorios.
+    /// Abre el generador sobre un cliente y lee sus tablas. Las tablas que no
+    /// se puedan leer quedan en [`warnings`](Self::warnings).
     pub fn new(client: Client) -> Result<Self> {
-        let accessories = load_accessories(&client)?;
-        Ok(Self {
-            client,
-            accessories,
-        })
+        let tables = Tables::load(&client);
+        Ok(Self { client, tables })
     }
 
     pub fn client(&self) -> &Client {
         &self.client
     }
 
+    /// Avisos de tablas del cliente que no se pudieron leer (por ejemplo,
+    /// compiladas): la parte que dependía de ellas no se dibuja.
+    pub fn warnings(&self) -> &[String] {
+        self.tables.warnings()
+    }
+
     /// Cantidad de accesorios con nombre de sprite en las tablas del cliente.
     pub fn accessory_count(&self) -> usize {
-        self.accessories.len()
+        self.tables.accessory_count()
     }
 
     /// Nombre del sprite de un accesorio por su ID de vista.
     pub fn accessory_name(&self, view: u32) -> Option<&str> {
-        self.accessories.get(&i64::from(view)).map(String::as_str)
+        self.tables.accessory(view)
     }
 
     fn part(&self, base: &str, palette: Option<String>) -> Result<Part> {
@@ -152,12 +171,26 @@ impl Chargen {
         })
     }
 
+    /// Una parte que puede no existir en el cliente (equipo, sombra).
+    fn optional_part(&self, base: Option<String>) -> Result<Option<Part>> {
+        let Some(base) = base else {
+            return Ok(None);
+        };
+        match self.part(&base, None) {
+            Ok(part) => Ok(Some(part)),
+            Err(Error::NotFound(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Dibuja el personaje. La imagen sale recortada a su contenido, con un
     /// píxel de margen.
     pub fn render(&self, a: &Appearance) -> Result<Image> {
         let job = jobs::sprite_name(a.job)
             .ok_or_else(|| Error::NotFound(format!("clase {} sin sprite conocido", a.job)))?;
         let s = a.sex.folder();
+        let direction = a.direction % 8;
+        let action = (a.action * 8 + u32::from(direction)) as usize;
 
         let body_palette = (a.clothes_color > 0)
             .then(|| format!("data\\palette\\몸\\{job}_{s}_{}.pal", a.clothes_color));
@@ -182,58 +215,118 @@ impl Chargen {
                 continue;
             }
             seen.push(view);
-            let Some(name) = self.accessory_name(view) else {
-                continue;
-            };
-            match self.part(&format!("data\\sprite\\악세사리\\{s}\\{s}{name}"), None) {
-                Ok(part) => gears.push(part),
-                Err(Error::NotFound(_)) => {}
-                Err(e) => return Err(e),
-            }
+            let name = self
+                .accessory_name(view)
+                .map(|n| format!("data\\sprite\\악세사리\\{s}\\{s}{n}"));
+            gears.extend(self.optional_part(name)?);
         }
 
-        let action = (a.action * 8 + u32::from(a.direction % 8)) as usize;
-        let body_motion = pick_motion(&body.act, action, a.frame)?;
+        let weapon = self.optional_part(
+            (a.weapon > 0)
+                .then(|| Some((jobs::weapon_folder(a.job)?, self.tables.weapon(a.weapon)?)))
+                .flatten()
+                .map(|(dir, suffix)| format!("data\\sprite\\인간족\\{dir}\\{dir}_{s}{suffix}")),
+        )?;
+        let shield = self.optional_part(
+            (a.shield > 0)
+                .then(|| jobs::shield_folder(a.job))
+                .flatten()
+                .map(|dir| {
+                    format!(
+                        "data\\sprite\\방패\\{dir}\\{dir}_{s}{}",
+                        shield_suffix(a.shield)
+                    )
+                }),
+        )?;
+        let robe = self.optional_part(
+            (a.robe > 0)
+                .then(|| self.tables.robe(a.robe))
+                .flatten()
+                .map(|name| format!("data\\sprite\\로브\\{name}\\{s}\\{job}_{s}")),
+        )?;
+        let shadow = self.optional_part(a.shadow.then(|| "data\\sprite\\shadow".to_string()))?;
+
+        let (body_motion, body_frame) = pick_motion(&body.act, action, a.frame)?;
         let body_anchor = body_motion.anchors.first().copied();
 
+        // ¿Cabeza detrás del cuerpo? El IMF da una prioridad por capa (0 =
+        // cuerpo, 1 = cabeza): la de mayor prioridad se dibuja primero.
+        let imf_path = format!("data\\imf\\{job}_{s}.imf");
+        let head_behind = if self.client.exists(&imf_path) {
+            let imf = Imf::parse(&self.client.read(&imf_path)?)?;
+            match (
+                imf.entry(0, action, body_frame),
+                imf.entry(1, action, body_frame),
+            ) {
+                (Some(b), Some(h)) => h.priority > b.priority,
+                _ => false,
+            }
+        } else {
+            false
+        };
+        let shield_behind = (2..=5).contains(&direction);
+        let robe_on_top =
+            self.tables
+                .robe_on_top(a.robe, a.sex == Sex::Female, a.job, action, body_frame);
+
         let mut placed = Vec::new();
-        place(&mut placed, &body, body_motion, (0, 0));
-        for part in std::iter::once(&head).chain(gears.iter()) {
-            let motion = pick_motion(&part.act, action, a.frame)?;
+        let put = |out: &mut Vec<Placed>, part: &Part, action: usize, frame: u32| {
+            let (motion, _) = pick_motion(&part.act, action, frame)?;
             let offset = anchor_offset(body_anchor, motion.anchors.first().copied());
-            place(&mut placed, part, motion, offset);
+            place(out, part, motion, offset);
+            Ok::<(), Error>(())
+        };
+        let heads = std::iter::once(&head).chain(gears.iter());
+
+        if let Some(p) = &shadow {
+            put(&mut placed, p, 0, 0)?;
+        }
+        if let Some(p) = robe.as_ref().filter(|_| !robe_on_top) {
+            put(&mut placed, p, action, a.frame)?;
+        }
+        if let Some(p) = shield.as_ref().filter(|_| shield_behind) {
+            put(&mut placed, p, action, a.frame)?;
+        }
+        if head_behind {
+            for p in heads.clone() {
+                put(&mut placed, p, action, a.frame)?;
+            }
+        }
+        place(&mut placed, &body, body_motion, (0, 0));
+        if let Some(p) = robe.as_ref().filter(|_| robe_on_top) {
+            put(&mut placed, p, action, a.frame)?;
+        }
+        if !head_behind {
+            for p in heads {
+                put(&mut placed, p, action, a.frame)?;
+            }
+        }
+        if let Some(p) = &weapon {
+            put(&mut placed, p, action, a.frame)?;
+        }
+        if let Some(p) = shield.as_ref().filter(|_| !shield_behind) {
+            put(&mut placed, p, action, a.frame)?;
         }
 
         Ok(compose(&placed))
     }
 }
 
-fn load_accessories(client: &Client) -> Result<HashMap<i64, String>> {
-    for dir in DATAINFO {
-        let ids = format!("{dir}accessoryid.lub");
-        let names = format!("{dir}accname.lub");
-        if !(client.exists(&ids) && client.exists(&names)) {
-            continue;
-        }
-        let mut lua = LuaTables::new();
-        lua.load(&client.read(&ids)?)?;
-        lua.load(&client.read(&names)?)?;
-        let mut out = HashMap::new();
-        if let Some(table) = lua.table("AccNameTable") {
-            for (key, value) in table {
-                if let (Key::Int(id), Some(name)) = (key, value.as_str()) {
-                    out.insert(*id, name.to_string());
-                }
-            }
-        }
-        return Ok(out);
+/// Sufijo del sprite de un escudo: los cuatro clásicos tienen nombre propio;
+/// los demás usan su ID de vista (`_2189_방패`).
+fn shield_suffix(view: u32) -> String {
+    match view {
+        1 => "_가드".into(),
+        2 => "_버클러".into(),
+        3 => "_쉴드".into(),
+        4 => "_미러쉴드".into(),
+        n => format!("_{n}_방패"),
     }
-    Ok(HashMap::new())
 }
 
-/// Fotograma de una acción. Si la parte no tiene esa acción, usa la misma
-/// dirección de la acción de estar parado; el fotograma da la vuelta.
-fn pick_motion(act: &Act, action: usize, frame: u32) -> Result<&Motion> {
+/// Fotograma de una acción y su índice. Si la parte no tiene esa acción, usa
+/// la misma dirección de la acción de estar parado; el fotograma da la vuelta.
+fn pick_motion(act: &Act, action: usize, frame: u32) -> Result<(&Motion, usize)> {
     let a = act
         .actions
         .get(action)
@@ -242,7 +335,8 @@ fn pick_motion(act: &Act, action: usize, frame: u32) -> Result<&Motion> {
     if a.motions.is_empty() {
         return Err(Error::NotFound(format!("fotogramas de la acción {action}")));
     }
-    Ok(&a.motions[frame as usize % a.motions.len()])
+    let index = frame as usize % a.motions.len();
+    Ok((&a.motions[index], index))
 }
 
 fn anchor_offset(body: Option<Anchor>, part: Option<Anchor>) -> (i32, i32) {
@@ -386,43 +480,86 @@ mod tests {
     use rochargen_formats::grf::Grf;
     use std::io::{Cursor, Write};
 
-    /// SPR 1.1: una imagen 2×2 de un solo color (índice 1).
-    fn spr(color: [u8; 3]) -> Vec<u8> {
+    const ROJO: [u8; 3] = [255, 0, 0];
+    const AZUL: [u8; 3] = [0, 0, 255];
+    const VERDE: [u8; 3] = [0, 255, 0];
+    const AMARILLO: [u8; 3] = [255, 255, 0];
+    const MAGENTA: [u8; 3] = [255, 0, 255];
+    const GRIS: [u8; 3] = [90, 90, 90];
+
+    const DATAINFO: &str = "data\\luafiles514\\lua files\\datainfo\\";
+    const SPREDITINFO: &str = "data\\luafiles514\\lua files\\spreditinfo\\";
+
+    /// SPR 1.1: una imagen de `w`×`h` de un solo color (índice 1).
+    fn spr_de(color: [u8; 3], w: u16, h: u16) -> Vec<u8> {
         let mut d = b"SP".to_vec();
         d.extend_from_slice(&[1, 1]);
         d.extend_from_slice(&1u16.to_le_bytes());
-        d.extend_from_slice(&2u16.to_le_bytes());
-        d.extend_from_slice(&2u16.to_le_bytes());
-        d.extend_from_slice(&[1, 1, 1, 1]);
+        d.extend_from_slice(&w.to_le_bytes());
+        d.extend_from_slice(&h.to_le_bytes());
+        d.extend(std::iter::repeat_n(1u8, usize::from(w) * usize::from(h)));
         let mut pal = vec![0u8; 1024];
         pal[4..7].copy_from_slice(&color);
         d.extend_from_slice(&pal);
         d
     }
 
-    /// ACT 2.3: una acción, un fotograma, una capa en (0, 0) y un anclaje.
-    fn act(anchor: (i32, i32)) -> Vec<u8> {
+    fn spr(color: [u8; 3]) -> Vec<u8> {
+        spr_de(color, 2, 2)
+    }
+
+    /// ACT 2.3 con `n` acciones; cada una con un fotograma, una capa en
+    /// (0, 0) y un anclaje.
+    fn act_n(anchor: (i32, i32), n: u16) -> Vec<u8> {
         let mut d = b"AC".to_vec();
         d.extend_from_slice(&[3, 2]);
-        d.extend_from_slice(&1u16.to_le_bytes());
+        d.extend_from_slice(&n.to_le_bytes());
         d.extend_from_slice(&[0u8; 10]);
-        d.extend_from_slice(&1u32.to_le_bytes());
-        d.extend_from_slice(&[0u8; 32]);
-        d.extend_from_slice(&1u32.to_le_bytes());
-        for v in [0i32, 0, 0, 0] {
-            d.extend_from_slice(&v.to_le_bytes());
-        }
-        d.extend_from_slice(&[255, 255, 255, 255]);
-        d.extend_from_slice(&1.0f32.to_le_bytes());
-        for v in [0i32, 0, -1, 1, 0, anchor.0, anchor.1, 0] {
-            d.extend_from_slice(&v.to_le_bytes()); // ángulo, tipo, evento, 1 anclaje (relleno, x, y, atributo)
+        for _ in 0..n {
+            d.extend_from_slice(&1u32.to_le_bytes());
+            d.extend_from_slice(&[0u8; 32]);
+            d.extend_from_slice(&1u32.to_le_bytes());
+            for v in [0i32, 0, 0, 0] {
+                d.extend_from_slice(&v.to_le_bytes());
+            }
+            d.extend_from_slice(&[255, 255, 255, 255]);
+            d.extend_from_slice(&1.0f32.to_le_bytes());
+            for v in [0i32, 0, -1, 1, 0, anchor.0, anchor.1, 0] {
+                d.extend_from_slice(&v.to_le_bytes()); // ángulo, tipo, evento, 1 anclaje (relleno, x, y, atributo)
+            }
         }
         d.extend_from_slice(&0u32.to_le_bytes()); // eventos
-        d.extend_from_slice(&4.0f32.to_le_bytes()); // demora
+        for _ in 0..n {
+            d.extend_from_slice(&4.0f32.to_le_bytes()); // demora
+        }
         d
     }
 
-    fn grf(files: &[(&str, Vec<u8>)]) -> Grf {
+    fn act(anchor: (i32, i32)) -> Vec<u8> {
+        act_n(anchor, 1)
+    }
+
+    /// IMF de dos capas (cuerpo, cabeza) con una acción y un fotograma.
+    fn imf(cuerpo: i32, cabeza: i32) -> Vec<u8> {
+        let mut d = Vec::new();
+        d.extend_from_slice(&1.01f32.to_le_bytes());
+        d.extend_from_slice(&0i32.to_le_bytes());
+        d.extend_from_slice(&1u32.to_le_bytes());
+        for prioridad in [cuerpo, cabeza] {
+            d.extend_from_slice(&1u32.to_le_bytes());
+            d.extend_from_slice(&1u32.to_le_bytes());
+            for v in [prioridad, 0, 0] {
+                d.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        d
+    }
+
+    fn lua(texto: &str) -> Vec<u8> {
+        encoding_rs::EUC_KR.encode(texto).0.into_owned()
+    }
+
+    fn grf(files: &[(String, Vec<u8>)]) -> Grf {
         let zlib = |data: &[u8]| {
             let mut e = ZlibEncoder::new(Vec::new(), Compression::default());
             e.write_all(data).unwrap();
@@ -457,6 +594,50 @@ mod tests {
         Grf::from_source(Box::new(Cursor::new(out))).unwrap()
     }
 
+    /// Cuerpo rojo (anclaje 0, -10) y cabeza azul con el anclaje dado. Con
+    /// (0, 0) la cabeza queda 10 píxeles más arriba, sin tapar el cuerpo.
+    fn base(cabeza: (i32, i32)) -> Vec<(String, Vec<u8>)> {
+        vec![
+            (
+                "data\\sprite\\인간족\\몸통\\남\\초보자_남.spr".into(),
+                spr(ROJO),
+            ),
+            (
+                "data\\sprite\\인간족\\몸통\\남\\초보자_남.act".into(),
+                act_n((0, -10), 8),
+            ),
+            (
+                "data\\sprite\\인간족\\머리통\\남\\1_남.spr".into(),
+                spr(AZUL),
+            ),
+            (
+                "data\\sprite\\인간족\\머리통\\남\\1_남.act".into(),
+                act_n(cabeza, 8),
+            ),
+        ]
+    }
+
+    /// Una parte del equipo, con el mismo anclaje del cuerpo (cae encima).
+    fn parte(files: &mut Vec<(String, Vec<u8>)>, base: &str, color: [u8; 3]) {
+        files.push((format!("{base}.spr"), spr(color)));
+        files.push((format!("{base}.act"), act_n((0, -10), 8)));
+    }
+
+    fn generador(files: Vec<(String, Vec<u8>)>) -> Chargen {
+        Chargen::new(Client::from_grfs(
+            vec![("prueba.grf".into(), grf(&files))],
+            None,
+        ))
+        .unwrap()
+    }
+
+    /// ¿Hay algún píxel opaco de ese color?
+    fn tiene(img: &Image, rgb: [u8; 3]) -> bool {
+        img.pixels
+            .chunks_exact(4)
+            .any(|p| p[..3] == rgb && p[3] == 255)
+    }
+
     #[test]
     fn la_cabeza_se_encaja_en_el_anclaje_del_cuerpo() {
         let cliente = Client::from_grfs(
@@ -464,18 +645,21 @@ mod tests {
                 "prueba.grf".into(),
                 grf(&[
                     (
-                        "data\\sprite\\인간족\\몸통\\남\\초보자_남.spr",
-                        spr([255, 0, 0]),
+                        "data\\sprite\\인간족\\몸통\\남\\초보자_남.spr".into(),
+                        spr(ROJO),
                     ),
                     (
-                        "data\\sprite\\인간족\\몸통\\남\\초보자_남.act",
+                        "data\\sprite\\인간족\\몸통\\남\\초보자_남.act".into(),
                         act((0, -10)),
                     ),
                     (
-                        "data\\sprite\\인간족\\머리통\\남\\1_남.spr",
-                        spr([0, 0, 255]),
+                        "data\\sprite\\인간족\\머리통\\남\\1_남.spr".into(),
+                        spr(AZUL),
                     ),
-                    ("data\\sprite\\인간족\\머리통\\남\\1_남.act", act((0, 0))),
+                    (
+                        "data\\sprite\\인간족\\머리통\\남\\1_남.act".into(),
+                        act((0, 0)),
+                    ),
                 ]),
             )],
             None,
@@ -491,12 +675,202 @@ mod tests {
                 })
             })
         };
-        let cuerpo = fila_de([255, 0, 0]).expect("cuerpo dibujado");
-        let cabeza = fila_de([0, 0, 255]).expect("cabeza dibujada");
+        let cuerpo = fila_de(ROJO).expect("cuerpo dibujado");
+        let cabeza = fila_de(AZUL).expect("cabeza dibujada");
         assert_eq!(
             cuerpo - cabeza,
             10,
             "la cabeza va 10 píxeles sobre el cuerpo"
         );
+    }
+
+    #[test]
+    fn el_arma_sale_de_la_tabla_y_va_encima_del_cuerpo() {
+        let mut files = base((0, 0));
+        files.push((
+            format!("{DATAINFO}weapontable.lub"),
+            lua("Weapon_IDs = { WEAPONTYPE_SWORD = 2, WEAPONTYPE_Saber = 60 }\n\
+                 WeaponNameTable = { [Weapon_IDs.WEAPONTYPE_SWORD] = \"_검\" }\n\
+                 Expansion_Weapon_IDs = { [Weapon_IDs.WEAPONTYPE_Saber] = Weapon_IDs.WEAPONTYPE_SWORD }\n\
+                 function GetRealWeaponId(id) return id end\n"),
+        ));
+        parte(
+            &mut files,
+            "data\\sprite\\인간족\\초보자\\초보자_남_검",
+            VERDE,
+        );
+        let g = generador(files);
+        assert!(g.warnings().iter().all(|w| !w.starts_with("weapontable")));
+
+        for vista in [2, 60] {
+            let img = g
+                .render(&Appearance {
+                    weapon: vista,
+                    ..Appearance::default()
+                })
+                .unwrap();
+            assert!(tiene(&img, VERDE) && !tiene(&img, ROJO), "vista {vista}");
+        }
+        // Un arma que no está en la tabla no se dibuja ni falla.
+        let img = g
+            .render(&Appearance {
+                weapon: 7,
+                ..Appearance::default()
+            })
+            .unwrap();
+        assert!(tiene(&img, ROJO) && !tiene(&img, VERDE));
+    }
+
+    #[test]
+    fn el_escudo_va_detras_si_el_personaje_mira_hacia_atras() {
+        let mut files = base((0, 0));
+        parte(
+            &mut files,
+            "data\\sprite\\방패\\초보자\\초보자_남_가드",
+            AMARILLO,
+        );
+        parte(
+            &mut files,
+            "data\\sprite\\방패\\초보자\\초보자_남_2189_방패",
+            AMARILLO,
+        );
+        let g = generador(files);
+        for (escudo, direccion, delante) in [(1, 0, true), (1, 4, false), (2189, 7, true)] {
+            let img = g
+                .render(&Appearance {
+                    shield: escudo,
+                    direction: direccion,
+                    ..Appearance::default()
+                })
+                .unwrap();
+            assert_eq!(tiene(&img, AMARILLO), delante, "dirección {direccion}");
+            assert_eq!(tiene(&img, ROJO), !delante, "dirección {direccion}");
+        }
+    }
+
+    #[test]
+    fn la_capa_va_detras_en_los_fotogramas_de_la_tabla() {
+        let mut files = base((0, 0));
+        files.push((
+            format!("{DATAINFO}spriterobeid.lub"),
+            lua("SPRITE_ROBE_IDs = { ROBE_WINGS = 1 }\n"),
+        ));
+        files.push((
+            format!("{DATAINFO}spriterobename.lub"),
+            lua("RobeNameTable = { [SPRITE_ROBE_IDs.ROBE_WINGS] = \"천사날개\" }\n"),
+        ));
+        files.push((
+            format!("{SPREDITINFO}2dlayerdir_f.lub"),
+            lua("LAYER_BIG = 0\nLAYER_SMALL = 1\n\
+                 LayerSizeTypeList = { [SPRITE_ROBE_IDs.ROBE_WINGS] = LAYER_BIG }\n\
+                 function GetLayerSizeType(id) if LayerSizeTypeList[id] == nil then return LAYER_BIG end return 0 end\n"),
+        ));
+        // Novice, acción 0 (parado mirando al sur), fotograma 0: detrás.
+        files.push((
+            format!("{SPREDITINFO}_new_biglayerdir_male.lub"),
+            lua("_New_BigLayerDir_M = { [0] = { [0] = { 0 } } }\n"),
+        ));
+        parte(
+            &mut files,
+            "data\\sprite\\로브\\천사날개\\남\\초보자_남",
+            MAGENTA,
+        );
+        let g = generador(files);
+
+        for (direccion, delante) in [(0, false), (1, true)] {
+            let img = g
+                .render(&Appearance {
+                    robe: 1,
+                    direction: direccion,
+                    ..Appearance::default()
+                })
+                .unwrap();
+            assert_eq!(tiene(&img, MAGENTA), delante, "dirección {direccion}");
+            assert_eq!(tiene(&img, ROJO), !delante, "dirección {direccion}");
+        }
+    }
+
+    #[test]
+    fn el_imf_manda_la_cabeza_detras_del_cuerpo() {
+        for (cabeza, detras) in [(0, false), (1, true)] {
+            // Cabeza con el mismo anclaje del cuerpo: se tapan entre sí.
+            let mut files = base((0, -10));
+            files.push(("data\\imf\\초보자_남.imf".into(), imf(1 - cabeza, cabeza)));
+            let img = generador(files).render(&Appearance::default()).unwrap();
+            assert_eq!(tiene(&img, ROJO), detras);
+            assert_eq!(tiene(&img, AZUL), !detras);
+        }
+    }
+
+    #[test]
+    fn la_sombra_va_debajo_y_se_puede_quitar() {
+        let mut files = base((0, 0));
+        files.push(("data\\sprite\\shadow.spr".into(), spr_de(GRIS, 4, 4)));
+        files.push(("data\\sprite\\shadow.act".into(), act((0, -10))));
+        let g = generador(files);
+        let img = g.render(&Appearance::default()).unwrap();
+        assert!(
+            tiene(&img, GRIS) && tiene(&img, ROJO),
+            "sombra bajo el cuerpo"
+        );
+        let img = g
+            .render(&Appearance {
+                shadow: false,
+                ..Appearance::default()
+            })
+            .unwrap();
+        assert!(!tiene(&img, GRIS));
+    }
+
+    #[test]
+    fn una_tabla_compilada_da_un_aviso_y_no_impide_dibujar() {
+        let mut files = base((0, 0));
+        files.push((
+            format!("{DATAINFO}weapontable.lub"),
+            b"\x1bLuaQ\x00\x01\x04".to_vec(),
+        ));
+        parte(
+            &mut files,
+            "data\\sprite\\인간족\\초보자\\초보자_남_검",
+            VERDE,
+        );
+        let g = generador(files);
+        assert!(g
+            .warnings()
+            .iter()
+            .any(|w| w.starts_with("weapontable.lub") && w.contains("compilada")));
+        let img = g
+            .render(&Appearance {
+                weapon: 2,
+                ..Appearance::default()
+            })
+            .unwrap();
+        assert!(tiene(&img, ROJO) && !tiene(&img, VERDE));
+    }
+
+    #[test]
+    fn si_la_version_en_texto_esta_en_la_otra_carpeta_se_usa_esa() {
+        let mut files = base((0, 0));
+        files.push((
+            format!("{DATAINFO}weapontable.lub"),
+            b"\x1bLuaQ\x00\x01\x04".to_vec(),
+        ));
+        files.push((
+            "data\\lua files\\datainfo\\weapontable.lub".into(),
+            lua("WeaponNameTable = { [2] = \"_검\" }\n"),
+        ));
+        parte(
+            &mut files,
+            "data\\sprite\\인간족\\초보자\\초보자_남_검",
+            VERDE,
+        );
+        let g = generador(files);
+        let img = g
+            .render(&Appearance {
+                weapon: 2,
+                ..Appearance::default()
+            })
+            .unwrap();
+        assert!(tiene(&img, VERDE));
     }
 }

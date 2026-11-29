@@ -75,3 +75,48 @@ pub fn display_name(job: u32) -> Option<&'static str> {
         .find(|(id, _, _)| *id == job)
         .map(|(_, _, name)| *name)
 }
+
+/// Carpeta de los sprites de armas de una clase
+/// (`data\sprite\인간족\<carpeta>\<carpeta>_남_검.spr`).
+///
+/// Las trascendidas no tienen armas propias: usan las de su clase de origen
+/// (Lord Knight usa las de Knight; su ID es el de la clase + 4001).
+pub fn weapon_folder(job: u32) -> Option<&'static str> {
+    match job {
+        4001..=4022 => sprite_name(job - 4001),
+        _ => sprite_name(job),
+    }
+}
+
+/// Carpeta de los sprites de escudos de una clase
+/// (`data\sprite\방패\<carpeta>\<carpeta>_남_가드.spr`).
+///
+/// Las trascendidas sí tienen escudos propios. Las montadas usan los de la
+/// clase sin montura, y High Priest usa `하이프리스트` aunque su cuerpo se
+/// llame `하이프리`.
+pub fn shield_folder(job: u32) -> Option<&'static str> {
+    match job {
+        13 => Some("기사"),
+        21 => Some("크루세이더"),
+        4009 => Some("하이프리스트"),
+        4014 => Some("로드나이트"),
+        4022 => Some("팔라딘"),
+        _ => sprite_name(job),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carpetas_de_armas_y_escudos() {
+        assert_eq!(weapon_folder(4008), Some("기사"));
+        assert_eq!(weapon_folder(4014), Some("페코페코_기사"));
+        assert_eq!(weapon_folder(7), Some("기사"));
+        assert_eq!(shield_folder(4008), Some("로드나이트"));
+        assert_eq!(shield_folder(4009), Some("하이프리스트"));
+        assert_eq!(shield_folder(13), Some("기사"));
+        assert_eq!(weapon_folder(9999), None);
+    }
+}
