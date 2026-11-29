@@ -189,13 +189,11 @@ pub fn parse(query: &str, limits: Limits) -> Result<Request, String> {
                                 (1..=limits.max_side).contains(w)
                                     && (1..=limits.max_side).contains(h)
                             });
-                        match size {
-                            Some((w, h)) => Canvas::fixed(w, h),
-                            None => return Err(format!(
-                                "«canvas» debe ser crop, podium o ANCHOxALTO (cada lado de 1 a {})",
-                                limits.max_side
-                            )),
-                        }
+                        let max = limits.max_side;
+                        let (w, h) = size.ok_or_else(|| {
+                            format!("«canvas» debe ser crop, podium o ANCHOxALTO (cada lado de 1 a {max})")
+                        })?;
+                        Canvas::fixed(w, h)
                     }
                 }
             }
