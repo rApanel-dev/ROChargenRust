@@ -25,9 +25,27 @@ consola y el servicio (`rochargen servir`).
   Si alguna está compilada, esa parte (por ejemplo, las armas) no se dibuja y
   `/health` lo avisa.
 
-Elige **una** de las tres formas de instalarlo.
+Elige **una** de las formas de instalarlo.
 
-## Opción A: binario + systemd (recomendada)
+## Instalación rápida (recomendada)
+
+Un script que hace todo lo de la opción A: descarga el binario de la última
+versión y **verifica su sha256**, busca la carpeta del cliente (primero la de
+roBrowser), escribe `/etc/rochargen/rochargen.toml`, instala el servicio
+systemd, lo arranca y lo prueba. Si encuentra **rApanel** en `/var/www`, le
+agrega `RA_CHARGEN_URL` para que las figuras aparezcan solas.
+
+```bash
+curl -fsSLO https://github.com/rApanel-dev/ROChargenRust/releases/latest/download/install.sh
+sudo bash install.sh
+```
+
+Se puede volver a correr para **actualizar** o reparar: conserva la
+configuración. Opciones: `--cliente RUTA`, `--puerto N`, `--version vX.Y.Z`,
+`--rapanel RUTA`, `--sin-rapanel` y `--si` (sin preguntas). Los mensajes salen
+en español o en inglés según el idioma del sistema.
+
+## Opción A: binario + systemd, paso a paso
 
 Es la forma nativa: sin Docker, con un servicio de systemd que corre con un
 usuario efímero sin permisos.
@@ -154,6 +172,7 @@ responde `400` con el motivo.
 | `frame` | `0`-`63` | |
 | `head` | `0`-`2`: hacia dónde mira la cabeza parado o sentado | |
 | `shadow` | `1` (por defecto) / `0` | |
+| `view` | `full` (por defecto) / `head`: solo la cabeza, para avatares (parada si no se indica `action`) | |
 | `canvas` | `crop` (por defecto), `podium` (180×150, pies alineados) o `ANCHOxALTO` | |
 | `scale` | `1`-`4` | |
 | `format` | `png` (por defecto), `webp`, `apng`, `gif` | |
@@ -168,8 +187,8 @@ un peinado que no existe); `503` si el servicio está ocupado.
 
 ## Actualizar
 
-- **El programa:** reemplaza el binario (o la imagen) y reinicia
-  (`sudo systemctl restart rochargen`).
+- **El programa:** vuelve a correr `install.sh`, o reemplaza el binario (o la
+  imagen) y reinicia (`sudo systemctl restart rochargen`).
 - **El cliente del juego (un parche nuevo):** reinicia el servicio después de
   actualizar los GRF. Los GRF se abren al arrancar, y la huella del cliente
   (tamaño y fecha de cada GRF) forma parte del `ETag`: al reiniciar, los

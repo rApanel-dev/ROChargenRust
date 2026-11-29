@@ -100,9 +100,13 @@ enum Cmd {
         #[arg(long)]
         sin_sombra: bool,
         /// Acción: 0 parado, 1 caminando, 2 sentado, 3 recogiendo, 4 en
-        /// guardia (muestra arma y escudo), 5 atacando…
-        #[arg(long, default_value_t = 4)]
-        accion: u32,
+        /// guardia (muestra arma y escudo), 5 atacando… Por defecto, en
+        /// guardia (o parado con --solo-cabeza).
+        #[arg(long)]
+        accion: Option<u32>,
+        /// Solo la cabeza (peinado, tintes y accesorios), para avatares.
+        #[arg(long)]
+        solo_cabeza: bool,
         /// Dirección 0-7 (0 = de frente).
         #[arg(long, default_value_t = 0)]
         direccion: u8,
@@ -418,6 +422,7 @@ fn run(cli: Cli) -> Res<()> {
             capa,
             sin_sombra,
             accion,
+            solo_cabeza,
             direccion,
             fotograma,
             cabeza,
@@ -464,10 +469,15 @@ fn run(cli: Cli) -> Res<()> {
                 shield: escudo,
                 robe: capa,
                 shadow: !sin_sombra,
-                action: accion,
+                action: accion.unwrap_or(if solo_cabeza {
+                    rochargen_render::action::STAND
+                } else {
+                    rochargen_render::action::READY
+                }),
                 direction: direccion,
                 frame: fotograma,
                 head_direction: cabeza,
+                head_only: solo_cabeza,
             };
             let (datos, ancho, alto, fotogramas) = if animar || extension == "gif" {
                 let anim = if animar {

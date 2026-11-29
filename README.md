@@ -4,9 +4,9 @@ Generador de imágenes de personajes de Ragnarok Online, escrito en Rust. Es la
 evolución de la idea de **ROChargen**: recibe la apariencia de un personaje
 (clase, sexo, peinado, colores, accesorios, arma…) y devuelve una imagen lista
 para mostrar en la web, como en los rankings, el perfil o la ficha de la cuenta
-de juego de [rApanel](https://github.com/rApanel-dev/rapanel).
+de juego de [rApanel](https://rapanel.playgame.cl).
 
-> Estado: **en desarrollo (fase 4 terminada)**. Ya dibuja personajes
+> Estado: **versión 0.1** (fases 0 a 5). Ya dibuja personajes
 > completos (cuerpo, cabeza, tintes, accesorios, arma, escudo, capa y sombra)
 > desde el cliente real, quietos o animados, en PNG, WebP, APNG o GIF, desde
 > la consola o como **servicio HTTP** listo para instalar
@@ -57,12 +57,20 @@ evitar subirlas por error.
 | F2 ✅ | Composición: tablas Lua en texto (las funciones se saltan sin ejecutarse), 51 clases, cuerpo, cabeza, tintes, accesorios, arma, escudo, capa, sombra, 8 direcciones, orden de capas (IMF y tablas del cliente) y aviso para tablas compiladas |
 | F3 ✅ | Salida: PNG, WebP, APNG y GIF; escalado 1-8; lienzo recortado o fijo (podio); animaciones con lienzo común |
 | F4 ✅ | Servicio HTTP con caché y `ETag`, configuración por archivo o variables, binario estático + systemd, imagen Docker de 4 MB y ejemplos para nginx y Apache |
-| F5 | Integración con rApanel |
+| F5 ✅ | Integración con rApanel (podio de los rankings, cabeza en la lista de personajes, figura completa en la ficha), modo «solo cabeza» (`view=head`), instalador `install.sh` y versiones publicadas con el binario y su sha256 |
 | F6 | Documentación y versión 1.0 |
 
 ## Instalar el servicio
 
-Cada servidor lo instala a su manera: binario + systemd, Docker o compilando
+En un Linux con systemd, un solo comando lo deja funcionando (y configura
+rApanel si está en el mismo servidor):
+
+```bash
+curl -fsSLO https://github.com/rApanel-dev/ROChargenRust/releases/latest/download/install.sh
+sudo bash install.sh
+```
+
+También se puede instalar a mano: binario + systemd, Docker o compilando
 desde el código. Los pasos, la configuración y los ejemplos para nginx y
 Apache están en **[docs/INSTALAR.md](docs/INSTALAR.md)**. Después, cualquier
 web lo usa así:

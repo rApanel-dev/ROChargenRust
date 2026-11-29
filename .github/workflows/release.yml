@@ -1,0 +1,46 @@
+# Publicar una versión: al subir un tag vX.Y.Z, compila el binario estático,
+# corre las pruebas y crea la Release de GitHub con lo que usa contrib/install.sh:
+#   rochargen-linux-x86_64, rochargen.service, rochargen.toml, install.sh y SHA256SUMS.
+# Las notas de la versión salen del mensaje del tag anotado.
+name: Publicar versión
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust 1.91 con musl
+        run: |
+          rustup toolchain install 1.91 --profile minimal --target x86_64-unknown-linux-musl
+          rustup default 1.91
+
+      - name: Pruebas
+        run: cargo test --workspace --locked
+
+      - name: Compilar el binario estático
+        run: cargo build --release --locked -p rochargen-cli --target x86_64-unknown-linux-musl
+
+      - name: Revisar que la versión coincide con el tag
+        run: |
+          v="$(target/x86_64-unknown-linux-musl/release/rochargen --version | awk '{print $2}')"
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "El binario dice $v y el tag es $GITHUB_REF_NAME"; exit 1; }
+
+      - name: Preparar los archivos
+        run: |
+          mkdir dist
+          cp target/x86_64-unknown-linux-musl/release/rochargen dist/rochargen-linux-x86_64
+          cp contrib/install.sh contrib/rochargen.toml contrib/systemd/rochargen.service dist/
+          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - name: Crear la Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "ROChargenRust $GITHUB_REF_NAME" --notes-from-tag

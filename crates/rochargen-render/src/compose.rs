@@ -103,6 +103,9 @@ pub struct Appearance {
     /// Hacia dónde mira la cabeza en las poses quietas (parado y sentado):
     /// 0 = al frente, 1 y 2 = a cada lado.
     pub head_direction: u8,
+    /// Solo la cabeza (peinado, tintes y accesorios), sin cuerpo, equipo ni
+    /// sombra: para avatares. Conviene con la pose parado (`action::STAND`).
+    pub head_only: bool,
 }
 
 impl Default for Appearance {
@@ -124,6 +127,7 @@ impl Default for Appearance {
             direction: 0,
             frame: 0,
             head_direction: 0,
+            head_only: false,
         }
     }
 }
@@ -453,13 +457,13 @@ impl Chargen {
         }
 
         let weapon = self.optional_part(
-            (a.weapon > 0)
+            (a.weapon > 0 && !a.head_only)
                 .then(|| Some((jobs::weapon_folder(a.job)?, self.tables.weapon(a.weapon)?)))
                 .flatten()
                 .map(|(dir, suffix)| format!("data\\sprite\\인간족\\{dir}\\{dir}_{s}{suffix}")),
         )?;
         let shield = self.optional_part(
-            (a.shield > 0)
+            (a.shield > 0 && !a.head_only)
                 .then(|| jobs::shield_folder(a.job))
                 .flatten()
                 .map(|dir| {
@@ -470,12 +474,14 @@ impl Chargen {
                 }),
         )?;
         let robe = self.optional_part(
-            (a.robe > 0)
+            (a.robe > 0 && !a.head_only)
                 .then(|| self.tables.robe(a.robe))
                 .flatten()
                 .map(|name| format!("data\\sprite\\로브\\{name}\\{s}\\{job}_{s}")),
         )?;
-        let shadow = self.optional_part(a.shadow.then(|| "data\\sprite\\shadow".to_string()))?;
+        let shadow = self.optional_part(
+            (a.shadow && !a.head_only).then(|| "data\\sprite\\shadow".to_string()),
+        )?;
 
         let imf_path = format!("data\\imf\\{job}_{s}.imf");
         let imf = if self.client.exists(&imf_path) {
@@ -528,6 +534,14 @@ impl Chargen {
             Ok::<(), Error>(())
         };
         let heads = std::iter::once(&l.head).chain(l.gears.iter());
+
+        // Solo la cabeza: en su lugar sobre el cuerpo (que no se dibuja).
+        if a.head_only {
+            for p in heads {
+                put(&mut placed, p, action, frame)?;
+            }
+            return Ok(placed);
+        }
 
         if let Some(p) = &l.shadow {
             put(&mut placed, p, 0, 0)?;
@@ -1313,5 +1327,32 @@ mod tests {
             .collect();
         let imgs: Vec<_> = hilos.into_iter().map(|h| h.join().unwrap()).collect();
         assert!(imgs.windows(2).all(|w| w[0] == w[1]));
+    }
+
+    #[test]
+    fn solo_la_cabeza_sin_cuerpo_ni_equipo() {
+        let mut files = base((0, 0));
+        parte(
+            &mut files,
+            "data\\sprite\\방패\\초보자\\초보자_남_가드",
+            AMARILLO,
+        );
+        files.push(("data\\sprite\\shadow.spr".into(), spr_de(GRIS, 4, 4)));
+        files.push(("data\\sprite\\shadow.act".into(), act((0, -10))));
+        let g = generador(files);
+        let a = Appearance {
+            shield: 1,
+            head_only: true,
+            action: action::STAND,
+            ..Appearance::default()
+        };
+        let img = g.render(&a).unwrap();
+        assert!(tiene(&img, AZUL));
+        assert!(!tiene(&img, ROJO) && !tiene(&img, AMARILLO) && !tiene(&img, GRIS));
+        assert_eq!(
+            (img.width, img.height),
+            (4, 4),
+            "recortada a la cabeza (2×2 + margen)"
+        );
     }
 }

@@ -72,7 +72,7 @@ impl Request {
             } => format!("{width}x{height}@{feet_x},{feet_y}"),
         };
         format!(
-            "j{}s{}h{}hc{}c{}t{}m{}b{}w{}sh{}r{}sd{}a{}d{}f{}hd{}|{canvas}|x{}|{}|{}",
+            "j{}s{}h{}hc{}c{}t{}m{}b{}w{}sh{}r{}sd{}a{}d{}f{}hd{}v{}|{canvas}|x{}|{}|{}",
             a.job,
             match a.sex {
                 Sex::Male => "m",
@@ -92,6 +92,7 @@ impl Request {
             a.direction,
             a.frame,
             a.head_direction,
+            if a.head_only { "head" } else { "full" },
             self.scale,
             self.format.name(),
             u8::from(self.animate),
@@ -129,6 +130,7 @@ pub fn parse(query: &str, limits: Limits) -> Result<Request, String> {
     let mut format = Format::Png;
     let mut animate = false;
     let mut seen = HashSet::new();
+    let mut action_given = false;
     const ID: u32 = u32::MAX;
 
     for (name, value) in &pairs {
@@ -160,7 +162,17 @@ pub fn parse(query: &str, limits: Limits) -> Result<Request, String> {
             "shield" => a.shield = number(name, v, 0, ID)?,
             "robe" => a.robe = number(name, v, 0, ID)?,
             "shadow" => a.shadow = flag(name, v)?,
-            "action" => a.action = number(name, v, 0, 12)?,
+            "action" => {
+                a.action = number(name, v, 0, 12)?;
+                action_given = true;
+            }
+            "view" => {
+                a.head_only = match v.to_ascii_lowercase().as_str() {
+                    "full" => false,
+                    "head" => true,
+                    _ => return Err("«view» debe ser full o head".into()),
+                }
+            }
             "dir" => a.direction = number(name, v, 0, 7)? as u8,
             "frame" => a.frame = number(name, v, 0, 63)?,
             "head" => a.head_direction = number(name, v, 0, 2)? as u8,
@@ -208,6 +220,17 @@ pub fn parse(query: &str, limits: Limits) -> Result<Request, String> {
             return Err("WebP animado no está soportado: usa format=apng o format=gif".into())
         }
         _ => {}
+    }
+
+    // La cabeza sola va parada y de frente, salvo que se pida otra pose.
+    if a.head_only && !action_given {
+        a.action = action::STAND;
+    }
+    if a.head_only {
+        a.weapon = 0;
+        a.shield = 0;
+        a.robe = 0;
+        a.shadow = false;
     }
 
     // Normalizar lo que no cambia la imagen, para aprovechar la caché.
@@ -289,5 +312,13 @@ mod tests {
         // Animada: el fotograma no cuenta; png + anim = apng.
         assert_eq!(k("anim=1&frame=3"), k("format=apng"));
         assert_ne!(k("dir=1"), k("dir=2"));
+        // Cabeza sola: parada por defecto, y el equipo no cuenta.
+        let r = parse("view=head&weapon=2", L).unwrap();
+        assert!(r.appearance.head_only);
+        assert_eq!(r.appearance.action, action::STAND);
+        assert_eq!(k("view=head&weapon=2&robe=1"), k("view=head"));
+        assert_eq!(parse("view=head&action=2", L).unwrap().appearance.action, 2);
+        assert_ne!(k("view=head"), k("action=0"));
+        assert!(parse("view=torso", L).is_err());
     }
 }
