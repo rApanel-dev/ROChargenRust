@@ -2,7 +2,14 @@
 //!
 //! Como el juego, busca primero en la carpeta `data/` junto al `DATA.INI` y
 //! luego en los GRF en el orden de la sección `[Data]` (0 = mayor prioridad).
+//!
+//! La carpeta `data/` se indexa al abrir el cliente **sin distinguir
+//! mayúsculas**, como en Windows: `LuaFiles514\Lua Files` y
+//! `luafiles514\lua files` son la misma ruta. Los nombres que no son UTF-8 se
+//! leen como CP949 (coreano). No se siguen enlaces simbólicos. Si se agregan
+//! archivos sueltos, hay que volver a abrir el cliente (reiniciar el servicio).
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,9 +18,60 @@ use crate::grf::{normalize, Grf};
 
 /// Un cliente de Ragnarok Online abierto en modo solo lectura.
 pub struct Client {
-    /// Carpeta que contiene `data/` suelta, si existe.
-    loose_root: Option<PathBuf>,
+    /// Archivos de la carpeta `data/` suelta: ruta normalizada → archivo.
+    loose: HashMap<String, PathBuf>,
+    has_loose: bool,
     grfs: Vec<(String, Grf)>,
+}
+
+/// Máximo de archivos sueltos que se indexan.
+const MAX_LOOSE_FILES: usize = 1_000_000;
+/// Profundidad máxima de carpetas dentro de `data/`.
+const MAX_LOOSE_DEPTH: usize = 32;
+
+/// Nombre de un archivo del disco: UTF-8 o, si no lo es, CP949.
+fn file_name(name: &std::ffi::OsStr) -> String {
+    match name.to_str() {
+        Some(s) => s.to_string(),
+        None => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                encoding_rs::EUC_KR.decode(name.as_bytes()).0.into_owned()
+            }
+            #[cfg(not(unix))]
+            {
+                name.to_string_lossy().into_owned()
+            }
+        }
+    }
+}
+
+/// Indexa `<raíz>/data` sin distinguir mayúsculas.
+fn index_loose(root: &Path) -> HashMap<String, PathBuf> {
+    let mut out = HashMap::new();
+    let Some(data) = find_case_insensitive(root, "data") else {
+        return out;
+    };
+    let mut pending = vec![(data, String::from("data"), 0usize)];
+    while let Some((dir, prefix, depth)) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let Ok(meta) = fs::symlink_metadata(e.path()) else {
+                continue;
+            };
+            let name = format!("{prefix}\\{}", file_name(&e.file_name()));
+            if meta.is_dir() && depth < MAX_LOOSE_DEPTH {
+                pending.push((e.path(), name, depth + 1));
+            } else if meta.is_file() && out.len() < MAX_LOOSE_FILES {
+                // Si dos archivos difieren solo en mayúsculas, gana el primero.
+                out.entry(normalize(&name)).or_insert_with(|| e.path());
+            }
+        }
+    }
+    out
 }
 
 /// Lee la sección `[Data]` de un `DATA.INI` y devuelve los GRF por prioridad.
@@ -86,14 +144,30 @@ impl Client {
             grfs.push((name, Grf::open(&path)?));
         }
 
-        let loose_root = dir.join("data").is_dir().then(|| dir.to_path_buf());
-        Ok(Self { loose_root, grfs })
+        Ok(Self::from_grfs(grfs, Some(dir.to_path_buf())))
     }
 
     /// Arma un cliente con GRF ya abiertos (por prioridad) y, opcionalmente,
     /// una carpeta que contiene `data/` suelta.
     pub fn from_grfs(grfs: Vec<(String, Grf)>, loose_root: Option<PathBuf>) -> Self {
-        Self { loose_root, grfs }
+        let has_loose = loose_root
+            .as_deref()
+            .and_then(|r| find_case_insensitive(r, "data"))
+            .is_some_and(|d| d.is_dir());
+        let loose = match &loose_root {
+            Some(root) if has_loose => index_loose(root),
+            _ => HashMap::new(),
+        };
+        Self {
+            loose,
+            has_loose,
+            grfs,
+        }
+    }
+
+    /// Cantidad de archivos sueltos indexados en `data/`.
+    pub fn loose_files(&self) -> usize {
+        self.loose.len()
     }
 
     /// Los GRF del cliente, en orden de prioridad.
@@ -103,18 +177,15 @@ impl Client {
 
     /// ¿Hay carpeta `data/` suelta?
     pub fn has_loose_data(&self) -> bool {
-        self.loose_root.is_some()
+        self.has_loose
     }
 
     /// Lee un archivo del cliente, respetando la prioridad.
     pub fn read(&self, path: &str) -> Result<Vec<u8>> {
         let norm = sanitize(path)?;
 
-        if let Some(root) = &self.loose_root {
-            let loose = root.join(path.trim().replace('\\', "/"));
-            if loose.is_file() {
-                return Ok(fs::read(loose)?);
-            }
+        if let Some(file) = self.loose.get(&norm) {
+            return Ok(fs::read(file)?);
         }
 
         for (_, grf) in &self.grfs {
@@ -130,10 +201,8 @@ impl Client {
         let Ok(norm) = sanitize(path) else {
             return false;
         };
-        if let Some(root) = &self.loose_root {
-            if root.join(path.trim().replace('\\', "/")).is_file() {
-                return true;
-            }
+        if self.loose.contains_key(&norm) {
+            return true;
         }
         self.grfs.iter().any(|(_, g)| g.find(&norm).is_some())
     }
@@ -191,5 +260,24 @@ mod tests {
         assert_eq!(cliente.read("data\\b.txt").unwrap(), b"solo abajo");
         assert!(cliente.exists("DATA/B.TXT"));
         assert!(!cliente.exists("data\\c.txt"));
+    }
+
+    #[test]
+    fn la_carpeta_data_no_distingue_mayusculas() {
+        let dir = std::env::temp_dir().join(format!("rochargen-vfs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let sub = dir.join("Data").join("LuaFiles514").join("Lua Files");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("AccName.lub"), b"suelto").unwrap();
+        fs::write(dir.join("DATA.INI"), "[Data]\n").unwrap();
+
+        let c = Client::open(&dir).unwrap();
+        assert!(c.has_loose_data());
+        assert_eq!(c.loose_files(), 1);
+        let ruta = "data\\luafiles514\\lua files\\accname.lub";
+        assert!(c.exists(ruta));
+        assert_eq!(c.read(ruta).unwrap(), b"suelto");
+        assert!(c.read("data\\..\\DATA.INI").is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

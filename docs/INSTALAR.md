@@ -21,6 +21,8 @@ consola y el servicio (`rochargen servir`).
 - **La carpeta del cliente** de Ragnarok Online, con su `DATA.INI` y sus GRF
   (versión 0x200). Si usas roBrowser, sirve la carpeta
   `remote-client/resources`. ROChargenRust **solo la lee**.
+- Si el cliente tiene carpeta `data/` suelta, se lee primero (como el juego)
+  y **sin distinguir mayúsculas**, igual que en Windows.
 - Las tablas Lua del cliente (`accessoryid.lub`, `weapontable.lub`…) en texto.
   Si alguna está compilada, esa parte (por ejemplo, las armas) no se dibuja y
   `/health` lo avisa.
@@ -41,8 +43,9 @@ sudo bash install.sh
 ```
 
 Se puede volver a correr para **actualizar** o reparar: conserva la
-configuración. Opciones: `--cliente RUTA`, `--puerto N`, `--version vX.Y.Z`,
-`--rapanel RUTA`, `--sin-rapanel` y `--si` (sin preguntas). Los mensajes salen
+configuración. Opciones: `--cliente RUTA`, `--nombre NOMBRE` (ver «Varios
+clientes en un servidor»), `--puerto N`, `--version vX.Y.Z`, `--rapanel RUTA`,
+`--sin-rapanel` y `--si` (sin preguntas). Los mensajes salen
 en español o en inglés según el idioma del sistema.
 
 ## Opción A: binario + systemd, paso a paso
@@ -125,6 +128,24 @@ Con Rust 1.91 o más nuevo, en cualquier plataforma:
 cargo build --release -p rochargen-cli
 ./target/release/rochargen servir --config contrib/rochargen.toml
 ```
+
+## Varios clientes en un servidor
+
+Cada servicio lee **un** cliente del juego. Si en el mismo servidor tienes
+varios sitios con clientes distintos (por ejemplo, producción y pruebas, o dos
+servidores de juego), instala una **instancia con nombre** por cliente:
+
+```bash
+sudo bash install.sh --nombre pruebas --cliente /srv/clientes/pruebas --rapanel /var/www/pruebas
+```
+
+- Crea el servicio `rochargen@pruebas` (plantilla `rochargen@.service`) con su
+  configuración en `/etc/rochargen/pruebas.toml`, en el primer puerto libre
+  desde el 8096 (o el que indiques con `--puerto`).
+- Con `--nombre`, el instalador solo configura el rApanel que indiques con
+  `--rapanel`. Cada sitio apunta a su instancia con su propio `RA_CHARGEN_URL`.
+- La instancia sin nombre (`rochargen`, puerto 8095) sigue igual.
+- Ver todas: `systemctl list-units 'rochargen*'`.
 
 ## Publicarlo en tu sitio
 

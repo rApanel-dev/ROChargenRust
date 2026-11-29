@@ -1,6 +1,7 @@
 # Publicar una versión: al subir un tag vX.Y.Z, compila el binario estático,
 # corre las pruebas y crea la Release de GitHub con lo que usa contrib/install.sh:
-#   rochargen-linux-x86_64, rochargen.service, rochargen.toml, install.sh y SHA256SUMS.
+#   rochargen-linux-x86_64, rochargen.service, rochargen@.service, rochargen.toml,
+#   install.sh y SHA256SUMS.
 # Las notas de la versión salen del mensaje del tag anotado.
 name: Publicar versión
 
@@ -37,7 +38,7 @@ jobs:
         run: |
           mkdir dist
           cp target/x86_64-unknown-linux-musl/release/rochargen dist/rochargen-linux-x86_64
-          cp contrib/install.sh contrib/rochargen.toml contrib/systemd/rochargen.service dist/
+          cp contrib/install.sh contrib/rochargen.toml contrib/systemd/rochargen.service contrib/systemd/rochargen@.service dist/
           cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
 
       - name: Crear la Release

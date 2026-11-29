@@ -12,9 +12,14 @@
 #
 # Opciones:
 #   --cliente RUTA     carpeta del cliente (con DATA.INI)
-#   --puerto N         puerto local (por defecto 8095)
+#   --nombre NOMBRE    instancia con nombre, para tener varias (una por cliente):
+#                      servicio rochargen@NOMBRE y /etc/rochargen/NOMBRE.toml.
+#                      Sin --nombre: servicio rochargen y rochargen.toml.
+#   --puerto N         puerto local (por defecto 8095, o el primero libre
+#                      desde 8096 en una instancia con nombre)
 #   --version vX.Y.Z   versión a instalar (por defecto, la última)
-#   --rapanel RUTA     carpeta de rApanel a configurar
+#   --rapanel RUTA     carpeta de rApanel a configurar (con --nombre, solo se
+#                      configura la que se indique)
 #   --sin-rapanel      no tocar rApanel
 #   --si               responder que sí a todo (sin preguntas)
 #
@@ -25,13 +30,12 @@ REPO="rApanel-dev/ROChargenRust"
 VERSION="${ROCHARGEN_VERSION:-latest}"
 PUERTO=""
 CLIENTE=""
+NOMBRE=""
 RAPANEL=""
 SIN_RAPANEL=0
 SI=0
 BIN=/usr/local/bin/rochargen
 CONF_DIR=/etc/rochargen
-CONF="$CONF_DIR/rochargen.toml"
-UNIT=/etc/systemd/system/rochargen.service
 
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in es*) L=es ;; *) L=en ;; esac
 t() { if [ "$L" = es ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
@@ -59,15 +63,29 @@ si_o_no() { # $1 = texto; por defecto, sí
 while [ $# -gt 0 ]; do
     case "$1" in
         --cliente) CLIENTE="${2:?}"; shift 2 ;;
+        --nombre) NOMBRE="${2:?}"; shift 2 ;;
         --puerto) PUERTO="${2:?}"; shift 2 ;;
         --version) VERSION="${2:?}"; shift 2 ;;
         --rapanel) RAPANEL="${2:?}"; shift 2 ;;
         --sin-rapanel) SIN_RAPANEL=1; shift ;;
         --si|--yes) SI=1; shift ;;
-        -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
         *) falla "$(t "Opción desconocida: $1" "Unknown option: $1")" ;;
     esac
 done
+
+if [ -n "$NOMBRE" ]; then
+    [[ "$NOMBRE" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] \
+        || falla "$(t 'El nombre solo admite minúsculas, números y guiones (hasta 31).' 'The name only allows lowercase letters, digits and hyphens (up to 31).')"
+    SERVICIO="rochargen@$NOMBRE"
+    CONF="$CONF_DIR/$NOMBRE.toml"
+    UNIDAD_ARCHIVO="rochargen@.service"
+else
+    SERVICIO="rochargen"
+    CONF="$CONF_DIR/rochargen.toml"
+    UNIDAD_ARCHIVO="rochargen.service"
+fi
+UNIT="/etc/systemd/system/$UNIDAD_ARCHIVO"
 
 # ── 1. Requisitos ────────────────────────────────────────────────────────────
 paso "$(t 'Revisando el sistema' 'Checking the system')"
@@ -91,11 +109,11 @@ fi
 paso "$(t "Descargando ROChargenRust ($VERSION)" "Downloading ROChargenRust ($VERSION)")"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-for f in rochargen-linux-x86_64 rochargen.service rochargen.toml SHA256SUMS; do
+for f in rochargen-linux-x86_64 "$UNIDAD_ARCHIVO" rochargen.toml SHA256SUMS; do
     curl -fsSL --retry 3 -o "$TMP/$f" "$BASE/$f" \
         || falla "$(t "No se pudo descargar $f desde $BASE" "Could not download $f from $BASE")"
 done
-for f in rochargen-linux-x86_64 rochargen.service rochargen.toml; do
+for f in rochargen-linux-x86_64 "$UNIDAD_ARCHIVO" rochargen.toml; do
     grep -q " \*\{0,1\}$f\$" "$TMP/SHA256SUMS" || falla "$(t "SHA256SUMS no incluye $f" "SHA256SUMS does not list $f")"
 done
 (cd "$TMP" && sha256sum --quiet --ignore-missing -c SHA256SUMS) \
@@ -155,12 +173,21 @@ done < <(find "$CLIENTE" -maxdepth 1 \( -iname '*.grf' -o -iname data.ini \) -ty
 if [ -z "$PUERTO" ]; then
     ACTUAL="$(leer_conf escuchar)"
     PUERTO="${ACTUAL##*:}"
-    [ -n "$PUERTO" ] || PUERTO=8095
+    if [ -z "$PUERTO" ] && [ -z "$NOMBRE" ]; then
+        PUERTO=8095
+    elif [ -z "$PUERTO" ]; then
+        # Instancia nueva con nombre: el primer puerto libre desde 8096.
+        PUERTO=8096
+        while command -v ss >/dev/null && ss -ltn "sport = :$PUERTO" | grep -q LISTEN \
+            || grep -qs "127.0.0.1:$PUERTO\"" "$CONF_DIR"/*.toml; do
+            PUERTO=$((PUERTO + 1))
+        done
+    fi
 fi
 [[ "$PUERTO" =~ ^[0-9]+$ ]] && [ "$PUERTO" -ge 1024 ] && [ "$PUERTO" -le 65535 ] \
     || falla "$(t 'El puerto debe ir de 1024 a 65535.' 'The port must be between 1024 and 65535.')"
 if command -v ss >/dev/null && ss -ltn "sport = :$PUERTO" | grep -q LISTEN \
-    && ! systemctl is-active --quiet rochargen; then
+    && ! systemctl is-active --quiet "$SERVICIO"; then
     falla "$(t "El puerto $PUERTO está ocupado: usa --puerto N." "Port $PUERTO is in use: use --puerto N.")"
 fi
 
@@ -179,11 +206,11 @@ else
     chmod 644 "$CONF"
     ok "$CONF"
 fi
-install -m 644 "$TMP/rochargen.service" "$UNIT"
+install -m 644 "$TMP/$UNIDAD_ARCHIVO" "$UNIT"
 systemctl daemon-reload
-systemctl enable --quiet rochargen
-systemctl restart rochargen
-ok "$(t 'Servicio rochargen habilitado y en marcha' 'rochargen service enabled and running')"
+systemctl enable --quiet "$SERVICIO"
+systemctl restart "$SERVICIO"
+ok "$(t "Servicio $SERVICIO habilitado y en marcha" "$SERVICIO service enabled and running")"
 
 # ── 6. Comprobar ────────────────────────────────────────────────────────────
 paso "$(t 'Comprobando' 'Checking')"
@@ -194,8 +221,8 @@ for _ in $(seq 1 30); do
     sleep 0.5
 done
 if [ -z "$SALUD" ]; then
-    journalctl -u rochargen -n 15 --no-pager >&2 || true
-    falla "$(t 'El servicio no responde. Revisa: journalctl -u rochargen' 'The service is not responding. Check: journalctl -u rochargen')"
+    journalctl -u "$SERVICIO" -n 15 --no-pager >&2 || true
+    falla "$(t "El servicio no responde. Revisa: journalctl -u $SERVICIO" "The service is not responding. Check: journalctl -u $SERVICIO")"
 fi
 ok "$URL/health"
 AVISOS="$(printf '%s' "$SALUD" | sed -n 's/.*"avisos":\[\([^]]*\)\].*/\1/p')"
@@ -238,6 +265,8 @@ if [ "$SIN_RAPANEL" = 0 ]; then
     paso "rApanel"
     if [ -n "$RAPANEL" ]; then
         configurar_rapanel "$RAPANEL"
+    elif [ -n "$NOMBRE" ]; then
+        ok "$(t "Instancia con nombre: no se toca ningún rApanel. Usa --rapanel RUTA, o pon RA_CHARGEN_URL=$URL en su .env." "Named instance: no rApanel is changed. Use --rapanel PATH, or set RA_CHARGEN_URL=$URL in its .env.")"
     else
         ENCONTRADOS=0
         for d in /var/www/*/; do
@@ -252,6 +281,6 @@ fi
 
 paso "$(t 'Listo' 'Done')"
 printf '  %s\n' "$NUEVA" \
-    "$(t 'Servicio:' 'Service:') systemctl status rochargen · journalctl -u rochargen" \
+    "$(t 'Servicio:' 'Service:') systemctl status $SERVICIO · journalctl -u $SERVICIO" \
     "$(t 'Configuración:' 'Configuration:') $CONF" \
     "$(t 'Prueba:' 'Test:') curl -o prueba.png \"$URL/character?job=4008&hair=5&canvas=podium\""
