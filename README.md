@@ -36,10 +36,20 @@ curl -fsSLO https://github.com/rApanel-dev/ROChargenRust/releases/latest/downloa
 sudo bash install.sh
 ```
 
-El instalador descarga el programa (y verifica que no esté alterado), busca tu
-cliente (en `/srv/rochargen/cliente` o en roBrowser), deja el servicio en marcha y, si encuentra **rApanel**
-en el mismo servidor, lo configura para mostrar las figuras. Para actualizar,
-vuelve a correrlo.
+Todo queda en **una sola carpeta**, siempre la misma:
+
+```
+/srv/rochargen/
+├── LEEME.txt          qué es cada cosa y los comandos útiles
+├── rochargen          el programa
+├── rochargen.toml     la configuración
+└── cliente/           AQUÍ va tu cliente del juego
+```
+
+El instalador descarga el programa (y verifica que no esté alterado), arma esa
+carpeta, deja el servicio en marcha y, si encuentra **rApanel** en el mismo
+servidor, lo configura para mostrar las figuras. Para actualizar, vuelve a
+correrlo.
 
 También puedes instalarlo a mano, con Docker o compilándolo, y tener varios
 clientes en un mismo servidor. Todo está en
@@ -48,10 +58,11 @@ clientes en un mismo servidor. Todo está en
 ## Lo que necesitas
 
 - Un servidor Linux x86_64.
-- **Los archivos de tu cliente del juego** en el servidor (el `DATA.INI` y sus
-  GRF). Si usas roBrowser, ya están ahí (`remote-client/resources`). Si no,
-  sube una copia de tu cliente a `/srv/rochargen/cliente`: qué subir y cómo,
-  en [docs/INSTALAR.md](docs/INSTALAR.md#subir-tu-cliente-al-servidor).
+- **Tu cliente del juego en `/srv/rochargen/cliente`**: el `DATA.INI`, sus GRF
+  y la carpeta `data/` si la usas. Si tienes roBrowser, el instalador te ofrece
+  enlazar su cliente sin copiar nada. Qué subir y cómo, en
+  [docs/INSTALAR.md](docs/INSTALAR.md#subir-tu-cliente) y en el `LEEME.txt` que
+  el instalador deja dentro de la carpeta.
 
 ROChargenRust **no incluye ningún archivo del juego**: lee los de tu cliente,
 en solo lectura. Por eso las figuras se ven exactamente como en tu servidor,

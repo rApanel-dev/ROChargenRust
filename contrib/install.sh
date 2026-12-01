@@ -4,20 +4,26 @@
 #   curl -fsSLO https://github.com/rApanel-dev/ROChargenRust/releases/latest/download/install.sh
 #   sudo bash install.sh
 #
-# Descarga el binario de la última versión y verifica su sha256, busca la
-# carpeta del cliente de Ragnarok Online (la que tiene DATA.INI), escribe
-# /etc/rochargen/rochargen.toml, instala el servicio systemd y lo arranca.
-# Si encuentra rApanel en el servidor, le agrega RA_CHARGEN_URL.
-# Se puede volver a correr para actualizar o reparar: conserva la configuración.
+# Todo queda en UNA carpeta:
+#
+#   /srv/rochargen/
+#   ├── LEEME.txt        qué es cada cosa y los comandos útiles
+#   ├── rochargen        el programa
+#   ├── rochargen.toml   la configuración
+#   └── cliente/         AQUÍ va tu cliente del juego (DATA.INI, .grf y data/)
+#
+# Fuera de ella solo quedan el servicio systemd y el acceso directo
+# /usr/local/bin/rochargen. Descarga el programa de la última versión y
+# verifica su sha256, instala el servicio y lo arranca. Si encuentra rApanel
+# en el servidor, le agrega RA_CHARGEN_URL. Se puede volver a correr para
+# actualizar o reparar: conserva la configuración. Una instalación anterior
+# (v0.2.x, con /etc/rochargen) se mueve sola a la carpeta nueva.
 #
 # Opciones:
-#   --cliente RUTA     carpeta del cliente (con DATA.INI). Si no la indicas,
-#                      busca primero en /srv/rochargen/cliente (o
-#                      /srv/rochargen/NOMBRE), la carpeta para subir tu cliente
-#                      si no usas roBrowser.
-#   --nombre NOMBRE    instancia con nombre, para tener varias (una por cliente):
-#                      servicio rochargen@NOMBRE y /etc/rochargen/NOMBRE.toml.
-#                      Sin --nombre: servicio rochargen y rochargen.toml.
+#   --cliente RUTA     usa un cliente que ya está en otra carpeta (por ejemplo
+#                      el de roBrowser): cliente/ queda como enlace a RUTA.
+#   --nombre NOMBRE    instancia extra, para tener varias (una por cliente):
+#                      carpeta /srv/rochargen-NOMBRE y servicio rochargen@NOMBRE.
 #   --puerto N         puerto local (por defecto 8095, o el primero libre
 #                      desde 8096 en una instancia con nombre)
 #   --version vX.Y.Z   versión a instalar (por defecto, la última)
@@ -32,13 +38,13 @@ set -euo pipefail
 REPO="rApanel-dev/ROChargenRust"
 VERSION="${ROCHARGEN_VERSION:-latest}"
 PUERTO=""
-CLIENTE=""
+CLIENTE_ORIGEN=""
 NOMBRE=""
 RAPANEL=""
 SIN_RAPANEL=0
 SI=0
-BIN=/usr/local/bin/rochargen
-CONF_DIR=/etc/rochargen
+ACCESO=/usr/local/bin/rochargen
+VIEJO_CONF_DIR=/etc/rochargen # v0.2.x
 
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in es*) L=es ;; *) L=en ;; esac
 t() { if [ "$L" = es ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
@@ -65,7 +71,7 @@ si_o_no() { # $1 = texto; por defecto, sí
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --cliente) CLIENTE="${2:?}"; shift 2 ;;
+        --cliente) CLIENTE_ORIGEN="${2:?}"; shift 2 ;;
         --nombre) NOMBRE="${2:?}"; shift 2 ;;
         --puerto) PUERTO="${2:?}"; shift 2 ;;
         --version) VERSION="${2:?}"; shift 2 ;;
@@ -77,20 +83,107 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# Carpeta y servicio de una instancia: $1 = nombre (vacío = la principal).
+carpeta_de()  { if [ -n "$1" ]; then printf '/srv/rochargen-%s' "$1"; else printf '/srv/rochargen'; fi; }
+servicio_de() { if [ -n "$1" ]; then printf 'rochargen@%s' "$1"; else printf 'rochargen'; fi; }
+
 if [ -n "$NOMBRE" ]; then
     [[ "$NOMBRE" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] \
         || falla "$(t 'El nombre solo admite minúsculas, números y guiones (hasta 31).' 'The name only allows lowercase letters, digits and hyphens (up to 31).')"
-    SERVICIO="rochargen@$NOMBRE"
-    CONF="$CONF_DIR/$NOMBRE.toml"
     UNIDAD_ARCHIVO="rochargen@.service"
 else
-    SERVICIO="rochargen"
-    CONF="$CONF_DIR/rochargen.toml"
     UNIDAD_ARCHIVO="rochargen.service"
 fi
-UNIT="/etc/systemd/system/$UNIDAD_ARCHIVO"
-# Carpeta estándar donde se sube el cliente si no se usa roBrowser.
-CLIENTE_ESTANDAR="/srv/rochargen/${NOMBRE:-cliente}"
+DIR="$(carpeta_de "$NOMBRE")"
+SERVICIO="$(servicio_de "$NOMBRE")"
+BIN="$DIR/rochargen"
+CONF="$DIR/rochargen.toml"
+CLIENTE="$DIR/cliente"
+
+# ── Textos de los LEEME (español e inglés) ──────────────────────────────────
+leeme_carpeta() { # $1 = carpeta, $2 = servicio
+    cat <<EOF
+ROChargenRust — $1
+https://github.com/rApanel-dev/ROChargenRust
+
+ESPAÑOL
+=======
+Esta carpeta es tu generador de figuras de personajes. Todo está aquí:
+
+  rochargen        el programa
+  rochargen.toml   la configuración (puerto, caché, límites)
+  cliente/         tu cliente del juego: DATA.INI, los .grf y data/
+                   (léelo en cliente/LEEME.txt)
+
+Comandos útiles:
+  sudo systemctl restart $2      aplicar cambios (cliente o configuración)
+  systemctl status $2            ver si está funcionando
+  journalctl -u $2 -n 50         ver los últimos mensajes
+
+Para actualizar ROChargenRust, vuelve a correr el instalador:
+  curl -fsSLO https://github.com/rApanel-dev/ROChargenRust/releases/latest/download/install.sh
+  sudo bash install.sh$( [ "$2" = rochargen ] || printf ' --nombre %s' "${2#rochargen@}")
+
+ENGLISH
+=======
+This folder is your character figure generator. Everything is here:
+
+  rochargen        the program
+  rochargen.toml   the configuration (port, cache, limits)
+  cliente/         your game client: DATA.INI, the .grf files and data/
+                   (see cliente/LEEME.txt)
+
+Useful commands:
+  sudo systemctl restart $2      apply changes (client or configuration)
+  systemctl status $2            check that it is running
+  journalctl -u $2 -n 50         see the latest messages
+
+To update ROChargenRust, run the installer again (commands above).
+EOF
+}
+
+leeme_cliente() { # $1 = servicio, $2 = carpeta de la instancia
+    cat <<EOF
+ROChargenRust — cliente/
+
+ESPAÑOL
+=======
+Sube aquí los archivos de tu cliente de Ragnarok Online, ACTUALIZADOS (los
+mismos que tienen tus jugadores después de aplicar tus parches):
+
+  SÍ:  DATA.INI
+       los .grf que nombra el DATA.INI (data.grf, rdata.grf y los tuyos)
+       la carpeta data/, si tu cliente la usa
+
+  NO hace falta: el .exe, BGM/, System/, AI/, videos ni parches sin
+  aplicar (.gpf, .thor).
+
+Cómo subirlos: desde Windows con WinSCP o FileZilla (SFTP); desde Linux con
+scp o rsync. Después:
+
+  sudo chmod -R a+rX $2/cliente
+  sudo systemctl restart $1
+
+ROChargenRust solo LEE estos archivos. Nunca los modifica ni los publica.
+
+ENGLISH
+=======
+Upload your Ragnarok Online client files here, UP TO DATE (the same files
+your players have after applying your patches):
+
+  YES: DATA.INI
+       the .grf files listed in DATA.INI (data.grf, rdata.grf and yours)
+       the data/ folder, if your client uses it
+
+  NOT needed: the .exe, BGM/, System/, AI/, videos or unapplied patches
+  (.gpf, .thor).
+
+How to upload: from Windows with WinSCP or FileZilla (SFTP); from Linux with
+scp or rsync. Then run the two commands above (chmod and restart).
+
+ROChargenRust only READS these files. It never changes or publishes them.
+EOF
+}
 
 # ── 1. Requisitos ────────────────────────────────────────────────────────────
 paso "$(t 'Revisando el sistema' 'Checking the system')"
@@ -114,11 +207,12 @@ fi
 paso "$(t "Descargando ROChargenRust ($VERSION)" "Downloading ROChargenRust ($VERSION)")"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-for f in rochargen-linux-x86_64 "$UNIDAD_ARCHIVO" rochargen.toml SHA256SUMS; do
+ARCHIVOS=(rochargen-linux-x86_64 rochargen.service rochargen@.service rochargen.toml)
+for f in "${ARCHIVOS[@]}" SHA256SUMS; do
     curl -fsSL --retry 3 -o "$TMP/$f" "$BASE/$f" \
         || falla "$(t "No se pudo descargar $f desde $BASE" "Could not download $f from $BASE")"
 done
-for f in rochargen-linux-x86_64 "$UNIDAD_ARCHIVO" rochargen.toml; do
+for f in "${ARCHIVOS[@]}"; do
     grep -q " \*\{0,1\}$f\$" "$TMP/SHA256SUMS" || falla "$(t "SHA256SUMS no incluye $f" "SHA256SUMS does not list $f")"
 done
 (cd "$TMP" && sha256sum --quiet --ignore-missing -c SHA256SUMS) \
@@ -127,64 +221,116 @@ chmod 755 "$TMP/rochargen-linux-x86_64"
 NUEVA="$("$TMP/rochargen-linux-x86_64" --version)"
 ok "$NUEVA · sha256 OK"
 
-# ── 3. Carpeta del cliente ──────────────────────────────────────────────────
-leer_conf() { # $1 = clave; vacío si no hay configuración
-    [ -f "$CONF" ] || return 0
-    sed -n "s/^$1 *= *\"\{0,1\}\([^\"]*\)\"\{0,1\} *$/\1/p" "$CONF" | head -1
+# ── 3. Mudanza desde la v0.2.x (/etc/rochargen) ─────────────────────────────
+# Se mudan TODAS las instancias de una vez: la plantilla rochargen@.service
+# nueva ya no sirve para las que sigan en /etc/rochargen.
+leer_clave() { # $1 = archivo, $2 = clave
+    sed -n "s/^$2 *= *\"\{0,1\}\([^\"]*\)\"\{0,1\} *$/\1/p" "$1" | head -1
 }
+MUDADAS=()
+if compgen -G "$VIEJO_CONF_DIR/*.toml" >/dev/null; then
+    paso "$(t 'Mudando la instalación anterior a /srv' 'Moving the previous installation to /srv')"
+    RESPALDO="$VIEJO_CONF_DIR.antes-v0.3.0"
+    [ -e "$RESPALDO" ] || cp -a "$VIEJO_CONF_DIR" "$RESPALDO"
+    ok "$(t "Respaldo: $RESPALDO" "Backup: $RESPALDO")"
+    for viejo in "$VIEJO_CONF_DIR"/*.toml; do
+        base="$(basename "$viejo" .toml)"
+        if [ "$base" = rochargen ]; then n=""; else n="$base"; fi
+        d="$(carpeta_de "$n")"
+        if [ -f "$d/rochargen.toml" ]; then
+            aviso "$(t "$d/rochargen.toml ya existe: no se toca $viejo" "$d/rochargen.toml already exists: $viejo is left alone")"
+            continue
+        fi
+        c_viejo="$(leer_clave "$viejo" cliente)"
+        c_viejo="${c_viejo%/}"
+        install -d -m 755 "$d"
+        if [ -n "$c_viejo" ] && [ "$c_viejo" != "$d/cliente" ] && [ ! -e "$d/cliente" ]; then
+            if [ -n "$n" ] && [ "$c_viejo" = "/srv/rochargen/$n" ] && [ -d "$c_viejo" ] && [ ! -L "$c_viejo" ]; then
+                mv "$c_viejo" "$d/cliente" # la carpeta estándar vieja de las instancias
+                ok "$(t "Cliente movido: $c_viejo → $d/cliente" "Client moved: $c_viejo → $d/cliente")"
+            else
+                ln -s "$c_viejo" "$d/cliente"
+                ok "$(t "$d/cliente → $c_viejo (enlace, no se movió nada)" "$d/cliente → $c_viejo (link, nothing was moved)")"
+            fi
+        fi
+        sed -e 's|^cliente *=.*|cliente = "cliente"|' "$viejo" > "$d/rochargen.toml"
+        chmod 644 "$d/rochargen.toml"
+        install -m 755 "$TMP/rochargen-linux-x86_64" "$d/rochargen"
+        rm -f "$viejo"
+        MUDADAS+=("$n")
+        ok "$(t "$(servicio_de "$n") → $d" "$(servicio_de "$n") → $d")"
+    done
+    rmdir "$VIEJO_CONF_DIR" 2>/dev/null || true
+fi
+
+# ── 4. Carpeta y cliente ─────────────────────────────────────────────────────
+tiene_data_ini() { [ -n "$(find -L "$1" -maxdepth 1 -iname data.ini -type f 2>/dev/null | head -1)" ]; }
+
+paso "$(t "Carpeta $DIR" "Folder $DIR")"
+install -d -m 755 "$DIR"
 EXISTE_CONF=0
 [ -f "$CONF" ] && EXISTE_CONF=1
 
-tiene_data_ini() { [ -n "$(find "$1" -maxdepth 1 -iname data.ini -type f 2>/dev/null | head -1)" ]; }
-
-paso "$(t 'Cliente de Ragnarok Online' 'Ragnarok Online client')"
-if [ -z "$CLIENTE" ] && [ "$EXISTE_CONF" = 1 ]; then
-    CLIENTE="$(leer_conf cliente)"
-    [ -n "$CLIENTE" ] && ok "$(t "Se conserva el de la configuración: $CLIENTE" "Keeping the configured one: $CLIENTE")"
-fi
-if [ -z "$CLIENTE" ]; then
+if [ -n "$CLIENTE_ORIGEN" ]; then
+    CLIENTE_ORIGEN="${CLIENTE_ORIGEN%/}"
+    tiene_data_ini "$CLIENTE_ORIGEN" || falla "$(t "$CLIENTE_ORIGEN no tiene DATA.INI." "$CLIENTE_ORIGEN has no DATA.INI.")"
+    if [ -L "$CLIENTE" ] || [ ! -e "$CLIENTE" ]; then
+        ln -sfn "$CLIENTE_ORIGEN" "$CLIENTE"
+    elif [ "$(realpath "$CLIENTE")" != "$(realpath "$CLIENTE_ORIGEN")" ]; then
+        falla "$(t "$CLIENTE ya es una carpeta con archivos: muévela o bórrala antes de usar --cliente." "$CLIENTE is already a folder with files: move or delete it before using --cliente.")"
+    fi
+elif ! tiene_data_ini "$CLIENTE"; then
+    # Sin cliente propio: ¿hay uno en el servidor (roBrowser primero)?
     mapfile -t CANDIDATOS < <(find /var/www /srv /opt /home -maxdepth 6 -iname data.ini -type f \
-        -printf '%h\n' 2>/dev/null | sort -u)
-    # Primero los del remote-client de roBrowser.
-    # Primero la carpeta estándar, después el remote-client de roBrowser.
-    mapfile -t CANDIDATOS < <(printf '%s\n' "${CANDIDATOS[@]}" | grep -v '^$' \
-        | awk -v e="$CLIENTE_ESTANDAR" '{print ($0 == e ? 0 : (/remote-client/ ? 1 : 2)) "\t" $0}' | sort | cut -f2-)
-    if [ "${#CANDIDATOS[@]}" -eq 0 ]; then
-        install -d -m 755 "$CLIENTE_ESTANDAR"
-        aviso "$(t 'No encontré ningún cliente del juego en este servidor.' 'No game client was found on this server.')"
-        printf '  %s\n' \
-            "$(t "Sube los datos actualizados de tu cliente (GRF y data/, como los tienen tus jugadores) a:" "Upload your client's up-to-date data (GRFs and data/, as your players have them) to:")" \
-            "    $CLIENTE_ESTANDAR" \
-            "$(t 'Basta con el DATA.INI, los GRF que nombra y la carpeta data/ si la usas.' 'The DATA.INI, the GRFs it lists and the data/ folder (if you use it) are enough.')" \
-            "$(t 'Después vuelve a correr: sudo bash install.sh' 'Then run again: sudo bash install.sh')"
-        falla "$(t "Falta el cliente en $CLIENTE_ESTANDAR (se creó la carpeta)." "The client is missing in $CLIENTE_ESTANDAR (the folder was created).")"
-    elif [ "${#CANDIDATOS[@]}" -eq 1 ]; then
-        CLIENTE="$(preguntar "$(t 'Carpeta del cliente' 'Client folder')" "${CANDIDATOS[0]}")"
-    else
-        printf '  %s\n' "$(t 'Encontré varias carpetas con DATA.INI:' 'Several folders with DATA.INI were found:')"
+        -not -path '/srv/rochargen*' -printf '%h\n' 2>/dev/null | sort -u \
+        | awk '{print (/remote-client/ ? 0 : 1) "\t" $0}' | sort | cut -f2-)
+    ELEGIDO=""
+    if [ "${#CANDIDATOS[@]}" -gt 0 ] && { [ ! -e "$CLIENTE" ] || [ -L "$CLIENTE" ] || [ -z "$(find "$CLIENTE" -mindepth 1 -maxdepth 1 ! -name LEEME.txt -print -quit 2>/dev/null)" ]; }; then
+        printf '  %s\n' "$(t 'Encontré clientes del juego en este servidor:' 'Game clients were found on this server:')"
         for i in "${!CANDIDATOS[@]}"; do printf '    %d) %s\n' "$((i + 1))" "${CANDIDATOS[$i]}"; done
-        n="$(preguntar "$(t 'Número o ruta' 'Number or path')" 1)"
+        printf '    0) %s\n' "$(t "Ninguno: subiré mi cliente a $CLIENTE" "None: I will upload my client to $CLIENTE")"
+        n="$(preguntar "$(t "¿Cuál uso? (queda como enlace en $CLIENTE)" "Which one? (it becomes a link at $CLIENTE)")" 1)"
         if [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] && [ "$n" -le "${#CANDIDATOS[@]}" ]; then
-            CLIENTE="${CANDIDATOS[$((n - 1))]}"
-        else
-            CLIENTE="$n"
+            ELEGIDO="${CANDIDATOS[$((n - 1))]}"
         fi
     fi
+    if [ -n "$ELEGIDO" ]; then
+        [ -d "$CLIENTE" ] && [ ! -L "$CLIENTE" ] && { rm -f "$CLIENTE/LEEME.txt"; rmdir "$CLIENTE"; }
+        ln -sfn "$ELEGIDO" "$CLIENTE"
+    else
+        install -d -m 755 "$CLIENTE"
+        leeme_cliente "$SERVICIO" "$DIR" > "$CLIENTE/LEEME.txt"
+        chmod 644 "$CLIENTE/LEEME.txt"
+        leeme_carpeta "$DIR" "$SERVICIO" > "$DIR/LEEME.txt"
+        chmod 644 "$DIR/LEEME.txt"
+        aviso "$(t 'Falta tu cliente del juego.' 'Your game client is missing.')"
+        printf '  %s\n' \
+            "$(t 'Sube los datos actualizados de tu cliente (como los tienen tus jugadores) a:' "Upload your client's up-to-date data (as your players have it) to:")" \
+            "    $CLIENTE" \
+            "$(t 'Basta con el DATA.INI, los .grf que nombra y la carpeta data/ si la usas.' 'The DATA.INI, the .grf files it lists and the data/ folder (if you use it) are enough.')" \
+            "$(t "Detalle en $CLIENTE/LEEME.txt. Después vuelve a correr: sudo bash install.sh" "Details in $CLIENTE/LEEME.txt. Then run again: sudo bash install.sh")$( [ -z "$NOMBRE" ] || printf ' --nombre %s' "$NOMBRE")"
+        falla "$(t "Falta el cliente en $CLIENTE (la carpeta ya está creada)." "The client is missing in $CLIENTE (the folder is ready).")"
+    fi
 fi
-[ -n "$CLIENTE" ] || falla "$(t 'Falta la carpeta del cliente: usa --cliente RUTA.' 'Missing client folder: use --cliente PATH.')"
-CLIENTE="${CLIENTE%/}"
 tiene_data_ini "$CLIENTE" || falla "$(t "$CLIENTE no tiene DATA.INI." "$CLIENTE has no DATA.INI.")"
+if [ -L "$CLIENTE" ]; then
+    ok "$(t "cliente/ → $(readlink "$CLIENTE") (enlace)" "cliente/ → $(readlink "$CLIENTE") (link)")"
+else
+    [ -f "$CLIENTE/LEEME.txt" ] || { leeme_cliente "$SERVICIO" "$DIR" > "$CLIENTE/LEEME.txt"; chmod 644 "$CLIENTE/LEEME.txt"; }
+fi
 # El servicio corre con un usuario sin permisos: todo debe ser legible por cualquiera.
 NO_LEGIBLES=0
 while IFS= read -r f; do
     runuser -u nobody -- test -r "$f" 2>/dev/null || { aviso "$(t "Sin permiso de lectura para todos: $f" "Not world-readable: $f")"; NO_LEGIBLES=1; }
-done < <(find "$CLIENTE" -maxdepth 1 \( -iname '*.grf' -o -iname data.ini \) -type f)
-[ "$NO_LEGIBLES" = 0 ] && ok "$(t "$CLIENTE (DATA.INI y GRF legibles)" "$CLIENTE (DATA.INI and GRFs readable)")" \
-    || aviso "$(t 'Corrige los permisos (archivos 644, carpetas 755) o el servicio no podrá leerlos.' 'Fix the permissions (files 644, folders 755) or the service will not be able to read them.')"
+done < <(find -L "$CLIENTE" -maxdepth 1 \( -iname '*.grf' -o -iname data.ini \) -type f)
+[ "$NO_LEGIBLES" = 0 ] && ok "$(t 'DATA.INI y GRF legibles' 'DATA.INI and GRFs readable')" \
+    || aviso "$(t "Corrige los permisos con: sudo chmod -R a+rX $CLIENTE/" "Fix the permissions with: sudo chmod -R a+rX $CLIENTE/")"
 
-# ── 4. Puerto ────────────────────────────────────────────────────────────────
+# ── 5. Puerto ────────────────────────────────────────────────────────────────
+puerto_usado_en_conf() { grep -qs "127.0.0.1:$1\"" /srv/rochargen*/rochargen.toml; }
 if [ -z "$PUERTO" ]; then
-    ACTUAL="$(leer_conf escuchar)"
+    ACTUAL=""
+    [ "$EXISTE_CONF" = 1 ] && ACTUAL="$(leer_clave "$CONF" escuchar)"
     PUERTO="${ACTUAL##*:}"
     if [ -z "$PUERTO" ] && [ -z "$NOMBRE" ]; then
         PUERTO=8095
@@ -192,7 +338,7 @@ if [ -z "$PUERTO" ]; then
         # Instancia nueva con nombre: el primer puerto libre desde 8096.
         PUERTO=8096
         while command -v ss >/dev/null && ss -ltn "sport = :$PUERTO" | grep -q LISTEN \
-            || grep -qs "127.0.0.1:$PUERTO\"" "$CONF_DIR"/*.toml; do
+            || puerto_usado_en_conf "$PUERTO"; do
             PUERTO=$((PUERTO + 1))
         done
     fi
@@ -204,28 +350,49 @@ if command -v ss >/dev/null && ss -ltn "sport = :$PUERTO" | grep -q LISTEN \
     falla "$(t "El puerto $PUERTO está ocupado: usa --puerto N." "Port $PUERTO is in use: use --puerto N.")"
 fi
 
-# ── 5. Instalar ─────────────────────────────────────────────────────────────
+# ── 6. Instalar ─────────────────────────────────────────────────────────────
 paso "$(t 'Instalando' 'Installing')"
 install -m 755 "$TMP/rochargen-linux-x86_64" "$BIN"
 ok "$BIN"
-install -d -m 755 "$CONF_DIR"
 if [ "$EXISTE_CONF" = 1 ]; then
     # Se conserva el archivo; solo se ajustan el cliente y el puerto.
-    sed -i -e "s|^cliente *=.*|cliente = \"$CLIENTE\"|" -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" "$CONF"
+    sed -i -e 's|^cliente *=.*|cliente = "cliente"|' -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" "$CONF"
     ok "$CONF ($(t 'conservado' 'kept'))"
 else
-    sed -e "s|^cliente *=.*|cliente = \"$CLIENTE\"|" -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" \
+    sed -e 's|^cliente *=.*|cliente = "cliente"|' -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" \
         "$TMP/rochargen.toml" > "$CONF"
     chmod 644 "$CONF"
     ok "$CONF"
 fi
-install -m 644 "$TMP/$UNIDAD_ARCHIVO" "$UNIT"
+leeme_carpeta "$DIR" "$SERVICIO" > "$DIR/LEEME.txt"
+chmod 644 "$DIR/LEEME.txt"
+ok "$DIR/LEEME.txt"
+# Acceso directo para la consola: el de la instancia principal (o este, si no hay principal).
+if [ -z "$NOMBRE" ] || [ ! -x /srv/rochargen/rochargen ]; then
+    ln -sfn "$BIN" "$ACCESO"
+    ok "$ACCESO → $BIN"
+fi
+for u in "$UNIDAD_ARCHIVO" $([ "${#MUDADAS[@]}" -gt 0 ] && printf '%s ' rochargen.service rochargen@.service); do
+    install -m 644 "$TMP/$u" "/etc/systemd/system/$u"
+done
 systemctl daemon-reload
 systemctl enable --quiet "$SERVICIO"
 systemctl restart "$SERVICIO"
 ok "$(t "Servicio $SERVICIO habilitado y en marcha" "$SERVICIO service enabled and running")"
+for n in "${MUDADAS[@]}"; do
+    s="$(servicio_de "$n")"
+    [ "$s" = "$SERVICIO" ] && continue
+    d="$(carpeta_de "$n")"
+    leeme_carpeta "$d" "$s" > "$d/LEEME.txt"
+    if [ -d "$d/cliente" ] && [ ! -L "$d/cliente" ] && [ ! -f "$d/cliente/LEEME.txt" ]; then
+        leeme_cliente "$s" "$d" > "$d/cliente/LEEME.txt"
+        chmod 644 "$d/cliente/LEEME.txt"
+    fi
+    systemctl restart "$s" && ok "$(t "$s reiniciado en $(carpeta_de "$n")" "$s restarted in $(carpeta_de "$n")")" \
+        || aviso "$(t "$s no arrancó: journalctl -u $s" "$s did not start: journalctl -u $s")"
+done
 
-# ── 6. Comprobar ────────────────────────────────────────────────────────────
+# ── 7. Comprobar ────────────────────────────────────────────────────────────
 paso "$(t 'Comprobando' 'Checking')"
 URL="http://127.0.0.1:$PUERTO"
 SALUD=""
@@ -249,10 +416,14 @@ else
     aviso "$(t 'La figura de prueba falló: revisa que el cliente tenga los sprites del Novice.' 'The test figure failed: check that the client has the Novice sprites.')"
 fi
 
-# ── 7. rApanel ──────────────────────────────────────────────────────────────
+# ── 8. rApanel ──────────────────────────────────────────────────────────────
 configurar_rapanel() { # $1 = carpeta de rApanel
     local dir="${1%/}" env="${1%/}/.env" dueno tmp
     [ -f "$dir/artisan" ] && [ -f "$env" ] || { aviso "$(t "$dir no parece rApanel." "$dir does not look like rApanel.")"; return; }
+    if grep -q "^RA_CHARGEN_URL=$URL\$" "$env"; then
+        ok "$(t "rApanel ($dir) ya usa $URL" "rApanel ($dir) already uses $URL")"
+        return 0
+    fi
     si_o_no "$(t "¿Activar las figuras en rApanel ($dir)?" "Enable figures in rApanel ($dir)?")" || return 0
     tmp="$(mktemp)"
     if grep -q '^RA_CHARGEN_URL=' "$env"; then
@@ -293,7 +464,11 @@ if [ "$SIN_RAPANEL" = 0 ]; then
 fi
 
 paso "$(t 'Listo' 'Done')"
-printf '  %s\n' "$NUEVA" \
+printf '  %s\n' "$NUEVA" "" \
+    "$DIR/" \
+    "├── LEEME.txt" \
+    "├── rochargen" \
+    "├── rochargen.toml" \
+    "└── cliente/$( [ -L "$CLIENTE" ] && printf ' → %s' "$(readlink "$CLIENTE")")" "" \
     "$(t 'Servicio:' 'Service:') systemctl status $SERVICIO · journalctl -u $SERVICIO" \
-    "$(t 'Configuración:' 'Configuration:') $CONF" \
     "$(t 'Prueba:' 'Test:') curl -o prueba.png \"$URL/character?job=4008&hair=5&canvas=podium\""

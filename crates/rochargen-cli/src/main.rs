@@ -50,7 +50,7 @@ enum Cmd {
     /// Inicia el servicio HTTP (GET /character y /health). La configuración
     /// sale del archivo TOML indicado y de las variables ROCHARGEN_*.
     Servir {
-        /// Archivo de configuración (por ejemplo /etc/rochargen/rochargen.toml).
+        /// Archivo de configuración (por ejemplo /srv/rochargen/rochargen.toml).
         #[arg(long)]
         config: Option<PathBuf>,
     },

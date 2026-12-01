@@ -3,9 +3,11 @@
 # sobre este archivo: cliente → ROCHARGEN_CLIENTE, cache_mb → ROCHARGEN_CACHE_MB…
 
 # Carpeta del cliente de Ragnarok Online: la que tiene DATA.INI y los GRF.
-# Sirve la carpeta «resources» del remote-client de roBrowser.
-# Obligatoria.
-cliente = "/var/www/robrowser/remote-client/resources"
+# «cliente» = la carpeta cliente/ que está junto a este archivo
+# (/srv/rochargen/cliente). Ahí subes tu cliente; también puede ser un enlace
+# a la carpeta «resources» del remote-client de roBrowser. Acepta rutas
+# absolutas. Obligatoria.
+cliente = "cliente"
 
 # Dónde escucha. Déjalo en 127.0.0.1 y publícalo detrás de nginx o Apache.
 escuchar = "127.0.0.1:8095"

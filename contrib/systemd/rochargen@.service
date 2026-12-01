@@ -1,12 +1,12 @@
 # Servicio systemd de ROChargenRust: plantilla para VARIAS instancias, una por
 # cliente del juego (por ejemplo, el sitio de producción y el de pruebas).
-# La instancia «demo» lee /etc/rochargen/demo.toml:
+# La instancia «demo» vive en /srv/rochargen-demo/ (programa, rochargen.toml y cliente/):
 #   sudo install -m 644 contrib/systemd/rochargen@.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now rochargen@demo
 # Con un solo cliente basta rochargen.service. Lo demás es igual:
 #
 # Corre con un usuario efímero sin permisos (DynamicUser): solo puede leer.
-# Los GRF del cliente y el archivo de configuración deben ser legibles por
+# Toda la carpeta de la instancia (programa, configuración y cliente) debe ser legible por
 # cualquier usuario (permisos 644 y carpetas 755).
 
 [Unit]
@@ -15,7 +15,7 @@ Documentation=https://github.com/rApanel-dev/ROChargenRust
 After=network.target
 
 [Service]
-ExecStart=/usr/local/bin/rochargen servir --config /etc/rochargen/%i.toml
+ExecStart=/srv/rochargen-%i/rochargen servir --config /srv/rochargen-%i/rochargen.toml
 Restart=on-failure
 RestartSec=5
 DynamicUser=yes

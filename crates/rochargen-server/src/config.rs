@@ -2,7 +2,7 @@
 //! entorno `ROCHARGEN_*`, que mandan sobre el archivo.
 //!
 //! ```toml
-//! cliente = "/var/www/robrowser/remote-client/resources"   # carpeta con DATA.INI
+//! cliente = "cliente"   # carpeta con DATA.INI; relativa = junto a este archivo
 //! escuchar = "127.0.0.1:8095"
 //! cache_mb = 64
 //! ```
@@ -63,8 +63,23 @@ impl Config {
             None => Self::default(),
         };
         cfg.apply_env(|k| std::env::var(k).ok())?;
+        if let Some(p) = path {
+            cfg.resolve_relative(p);
+        }
         cfg.validate()?;
         Ok(cfg)
+    }
+
+    /// Una ruta relativa en `cliente` se toma desde la carpeta del archivo de
+    /// configuración: `cliente = "cliente"` en `/srv/rochargen/rochargen.toml`
+    /// es `/srv/rochargen/cliente`. Así cada carpeta de instancia es completa.
+    pub fn resolve_relative(&mut self, config_file: &Path) {
+        if self.cliente.as_os_str().is_empty() || self.cliente.is_absolute() {
+            return;
+        }
+        if let Some(dir) = config_file.parent() {
+            self.cliente = dir.join(&self.cliente);
+        }
     }
 
     pub fn from_toml(text: &str) -> Result<Self, String> {
@@ -179,5 +194,31 @@ mod tests {
             .is_err());
         c.max_escala = 9;
         assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn cliente_relativo_a_la_carpeta_del_archivo() {
+        let conf = Path::new("/srv/rochargen/rochargen.toml");
+        let mut c = Config {
+            cliente: "cliente".into(),
+            ..Config::default()
+        };
+        c.resolve_relative(conf);
+        assert_eq!(c.cliente, Path::new("/srv/rochargen/cliente"));
+
+        let mut c = Config {
+            cliente: "/var/www/robrowser/remote-client/resources".into(),
+            ..Config::default()
+        };
+        c.resolve_relative(conf);
+        assert_eq!(
+            c.cliente,
+            Path::new("/var/www/robrowser/remote-client/resources"),
+            "una ruta absoluta no cambia"
+        );
+
+        let mut c = Config::default();
+        c.resolve_relative(conf);
+        assert!(c.validate().is_err(), "vacío sigue siendo un error");
     }
 }

@@ -14,34 +14,51 @@ lee la tabla `char` y arma la dirección con esos datos.
 Todo cabe en **un solo binario**, `rochargen`, que trae la herramienta de
 consola y el servicio (`rochargen servir`).
 
+## Todo en una carpeta
+
+ROChargenRust vive en **una sola carpeta**, siempre la misma:
+
+```
+/srv/rochargen/
+├── LEEME.txt          qué es cada cosa y los comandos útiles
+├── rochargen          el programa
+├── rochargen.toml     la configuración
+└── cliente/           AQUÍ va tu cliente del juego (DATA.INI, .grf y data/)
+    └── LEEME.txt      qué subir y qué no
+```
+
+Fuera de ella solo quedan el servicio de systemd
+(`/etc/systemd/system/rochargen.service`, donde Linux lo exige) y el acceso
+directo `/usr/local/bin/rochargen` para usar la consola.
+
 ## Lo que necesitas
 
-- Un servidor Linux x86_64 (el binario es estático: corre en cualquier
+- Un servidor Linux x86_64 (el programa es estático: corre en cualquier
   distribución).
-- **Los archivos de tu cliente** de Ragnarok Online en el servidor: el
-  `DATA.INI` y sus GRF (versión 0x200). ROChargenRust **solo los lee** desde el
-  disco; no los publica en la web.
-  - **Si usas roBrowser**, ya están en el servidor: el instalador usa la
-    carpeta `remote-client/resources`.
-  - **Si no usas roBrowser**, sube una copia a `/srv/rochargen/cliente` (ver
-    «Subir tu cliente al servidor»).
+- **Los archivos de tu cliente** de Ragnarok Online en `/srv/rochargen/cliente`:
+  el `DATA.INI` y sus GRF (versión 0x200). ROChargenRust **solo los lee**; no
+  los publica en la web.
+  - **Si usas roBrowser**, ya están en el servidor: el instalador te ofrece
+    dejar `cliente/` como **enlace** a la carpeta `remote-client/resources`,
+    sin copiar nada.
+  - **Si no**, súbelos tú (ver «Subir tu cliente»).
 - Si el cliente tiene carpeta `data/` suelta, se lee primero (como el juego)
   y **sin distinguir mayúsculas**, igual que en Windows.
 - Las tablas Lua del cliente (`accessoryid.lub`, `weapontable.lub`…) en texto.
   Si alguna está compilada, esa parte (por ejemplo, las armas) no se dibuja y
   `/health` lo avisa.
 
-## Subir tu cliente al servidor
+## Subir tu cliente
 
-Si no usas roBrowser, tu cliente está en tu PC (o en el instalador que
-descargan los jugadores). Sube una copia a la carpeta estándar:
+Tu cliente está en tu PC (o en el instalador que descargan los jugadores).
+Sube una copia a:
 
 ```
 /srv/rochargen/cliente
 ```
 
-(En una instancia con nombre, `/srv/rochargen/NOMBRE`.) Si la carpeta no
-existe, el instalador la crea y te avisa.
+Si la carpeta no existe, el instalador la crea con un `LEEME.txt` que explica
+qué subir, te avisa y se detiene hasta que subas el cliente.
 
 **Qué subir:** los archivos de datos de tu cliente **actualizados**, es decir,
 los mismos GRF y la misma carpeta `data/` que tienen tus jugadores después de
@@ -79,11 +96,11 @@ Elige **una** de las formas de instalarlo.
 
 ## Instalación rápida (recomendada)
 
-Un script que hace todo lo de la opción A: descarga el binario de la última
-versión y **verifica su sha256**, busca la carpeta del cliente (primero
-`/srv/rochargen/cliente`, después la de roBrowser), escribe `/etc/rochargen/rochargen.toml`, instala el servicio
-systemd, lo arranca y lo prueba. Si encuentra **rApanel** en `/var/www`, le
-agrega `RA_CHARGEN_URL` para que las figuras aparezcan solas.
+Un script que hace todo lo de la opción A: descarga el programa de la última
+versión y **verifica su sha256**, arma `/srv/rochargen` (o lo actualiza),
+revisa el cliente, instala el servicio systemd, lo arranca y lo prueba. Si
+encuentra **rApanel** en `/var/www`, le agrega `RA_CHARGEN_URL` para que las
+figuras aparezcan solas.
 
 ```bash
 curl -fsSLO https://github.com/rApanel-dev/ROChargenRust/releases/latest/download/install.sh
@@ -91,17 +108,24 @@ sudo bash install.sh
 ```
 
 Se puede volver a correr para **actualizar** o reparar: conserva la
-configuración. Opciones: `--cliente RUTA`, `--nombre NOMBRE` (ver «Varios
+configuración. Opciones: `--cliente RUTA` (usar un cliente que ya está en otra
+carpeta: `cliente/` queda como enlace), `--nombre NOMBRE` (ver «Varios
 clientes en un servidor»), `--puerto N`, `--version vX.Y.Z`, `--rapanel RUTA`,
-`--sin-rapanel` y `--si` (sin preguntas). Los mensajes salen
-en español o en inglés según el idioma del sistema.
+`--sin-rapanel` y `--si` (sin preguntas). Los mensajes salen en español o en
+inglés según el idioma del sistema.
+
+**Si tienes la v0.2.x** (configuración en `/etc/rochargen`): vuelve a correr
+el instalador. Mueve **todas** tus instancias a la carpeta nueva, conserva sus
+puertos (rApanel no cambia) y deja un respaldo en `/etc/rochargen.antes-v0.3.0`.
+Tu cliente no se copia: si estaba en otra carpeta, `cliente/` queda como
+enlace a ella.
 
 ## Opción A: binario + systemd, paso a paso
 
 Es la forma nativa: sin Docker, con un servicio de systemd que corre con un
 usuario efímero sin permisos.
 
-**1. Consigue el binario.** Compílalo con Docker en cualquier equipo (no hace
+**1. Consigue el programa.** Compílalo con Docker en cualquier equipo (no hace
 falta instalar Rust):
 
 ```bash
@@ -111,26 +135,31 @@ docker build --target binario --output dist .
 # → dist/rochargen
 ```
 
-**2. Instálalo:**
+**2. Arma la carpeta:**
 
 ```bash
-sudo install -m 755 dist/rochargen /usr/local/bin/rochargen
+sudo install -d -m 755 /srv/rochargen /srv/rochargen/cliente
+sudo install -m 755 dist/rochargen /srv/rochargen/rochargen
+sudo install -m 644 contrib/rochargen.toml /srv/rochargen/rochargen.toml
+sudo ln -sfn /srv/rochargen/rochargen /usr/local/bin/rochargen
 rochargen --version
 ```
 
-**3. Configúralo.** Copia el ejemplo y cambia `cliente` por la carpeta de tu
-cliente:
+**3. Pon tu cliente** en `/srv/rochargen/cliente` (ver «Subir tu cliente»), o
+deja la carpeta como enlace al de roBrowser:
 
 ```bash
-sudo install -d -m 755 /etc/rochargen
-sudo install -m 644 contrib/rochargen.toml /etc/rochargen/rochargen.toml
-sudo nano /etc/rochargen/rochargen.toml
+sudo rmdir /srv/rochargen/cliente
+sudo ln -s /var/www/robrowser/remote-client/resources /srv/rochargen/cliente
 ```
+
+En `rochargen.toml`, `cliente = "cliente"` es la carpeta `cliente/` que está
+junto al archivo. También acepta una ruta absoluta.
 
 **4. Pruébalo a mano** (Ctrl+C para salir):
 
 ```bash
-rochargen servir --config /etc/rochargen/rochargen.toml
+rochargen servir --config /srv/rochargen/rochargen.toml
 # en otra terminal:
 curl http://127.0.0.1:8095/health
 curl -o prueba.png "http://127.0.0.1:8095/character?job=4008&hair=5"
@@ -146,8 +175,8 @@ systemctl status rochargen
 journalctl -u rochargen -n 20
 ```
 
-El servicio corre con `DynamicUser`: los GRF, el `DATA.INI` y el archivo de
-configuración deben ser legibles por cualquier usuario (archivos 644,
+El servicio corre con `DynamicUser`: todo `/srv/rochargen` (programa,
+configuración y cliente) debe ser legible por cualquier usuario (archivos 644,
 carpetas 755).
 
 ## Opción B: Docker
@@ -181,18 +210,28 @@ cargo build --release -p rochargen-cli
 
 Cada servicio lee **un** cliente del juego. Si en el mismo servidor tienes
 varios sitios con clientes distintos (por ejemplo, producción y pruebas, o dos
-servidores de juego), instala una **instancia con nombre** por cliente:
+servidores de juego), instala una **instancia con nombre** por cliente. Cada
+una es **una carpeta igual a la principal**:
 
 ```bash
-sudo bash install.sh --nombre pruebas --cliente /srv/clientes/pruebas --rapanel /var/www/pruebas
+sudo bash install.sh --nombre pruebas --rapanel /var/www/pruebas
 ```
 
-- Crea el servicio `rochargen@pruebas` (plantilla `rochargen@.service`) con su
-  configuración en `/etc/rochargen/pruebas.toml`, en el primer puerto libre
-  desde el 8096 (o el que indiques con `--puerto`).
+```
+/srv/rochargen-pruebas/
+├── LEEME.txt
+├── rochargen
+├── rochargen.toml
+└── cliente/           ← el cliente de ese sitio
+```
+
+- La primera vez crea `/srv/rochargen-pruebas/cliente/` y se detiene para que
+  subas ese cliente. Si ya está en otra carpeta, usa `--cliente RUTA`.
+- Crea el servicio `rochargen@pruebas` (plantilla `rochargen@.service`) en el
+  primer puerto libre desde el 8096 (o el que indiques con `--puerto`).
 - Con `--nombre`, el instalador solo configura el rApanel que indiques con
   `--rapanel`. Cada sitio apunta a su instancia con su propio `RA_CHARGEN_URL`.
-- La instancia sin nombre (`rochargen`, puerto 8095) sigue igual.
+- La instancia principal (`rochargen`, puerto 8095) sigue igual.
 - Ver todas: `systemctl list-units 'rochargen*'`.
 
 ## Publicarlo en tu sitio
