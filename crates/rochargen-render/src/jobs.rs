@@ -236,6 +236,23 @@ pub fn shield_folder(job: u32) -> Option<&'static str> {
     }
 }
 
+/// Carpetas donde buscar el escudo, en orden. Los clientes recientes solo
+/// traen en la carpeta de las trascendidas (`로드나이트`, `팔라딘`…) los
+/// escudos de ítems con vista propia; los clásicos (Guard, Buckler, Shield,
+/// Mirror Shield) están en la de su clase base. Si el escudo no está en la
+/// primera carpeta, se usa la siguiente.
+pub fn shield_folders(job: u32) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = shield_folder(job).into_iter().collect();
+    if let 4001..=4022 = job {
+        if let Some(base) = shield_folder(job - 4001) {
+            if !out.contains(&base) {
+                out.push(base);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +269,10 @@ mod tests {
         assert_eq!(weapon_folder(4066), Some("로얄가드"));
         assert_eq!(weapon_folder(4080), Some("룬나이트"));
         assert_eq!(shield_folder(4281), Some("imperial_guard"));
+        assert_eq!(shield_folders(4008), ["로드나이트", "기사"]);
+        assert_eq!(shield_folders(4022), ["팔라딘", "크루세이더"]);
+        assert_eq!(shield_folders(4014), ["로드나이트", "기사"]);
+        assert_eq!(shield_folders(14), ["크루세이더"]);
     }
 
     #[test]

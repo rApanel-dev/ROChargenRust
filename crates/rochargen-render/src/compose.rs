@@ -461,17 +461,20 @@ impl Chargen {
                 .flatten()
                 .map(|(dir, suffix)| format!("data\\sprite\\{r}\\{dir}\\{dir}_{s}{suffix}")),
         )?;
-        let shield = self.optional_part(
-            (a.shield > 0 && !a.head_only)
-                .then(|| jobs::shield_folder(a.job))
-                .flatten()
-                .map(|dir| {
-                    format!(
-                        "data\\sprite\\방패\\{dir}\\{dir}_{s}{}",
-                        shield_suffix(a.shield)
-                    )
-                }),
-        )?;
+        // El escudo: en la carpeta de la clase y, si no está, en la de su
+        // clase base (ver `jobs::shield_folders`).
+        let mut shield = None;
+        if a.shield > 0 && !a.head_only {
+            for dir in jobs::shield_folders(a.job) {
+                shield = self.optional_part(Some(format!(
+                    "data\\sprite\\방패\\{dir}\\{dir}_{s}{}",
+                    shield_suffix(a.shield)
+                )))?;
+                if shield.is_some() {
+                    break;
+                }
+            }
+        }
         let robe = self.optional_part(
             (a.robe > 0 && !a.head_only)
                 .then(|| self.tables.robe(a.robe))
@@ -1111,6 +1114,41 @@ mod tests {
             assert_eq!(tiene(&img, AMARILLO), delante, "dirección {direccion}");
             assert_eq!(tiene(&img, ROJO), !delante, "dirección {direccion}");
         }
+    }
+
+    #[test]
+    fn una_trascendida_sin_el_escudo_usa_el_de_su_clase_base() {
+        let mut files = base((0, 0));
+        parte(
+            &mut files,
+            "data\\sprite\\인간족\\몸통\\남\\로드나이트_남",
+            ROJO,
+        );
+        // Como en los clientes recientes: la carpeta de Lord Knight solo tiene
+        // un escudo de ítem; el Guard está en la de Knight.
+        parte(
+            &mut files,
+            "data\\sprite\\방패\\로드나이트\\로드나이트_남_2189_방패",
+            VERDE,
+        );
+        parte(
+            &mut files,
+            "data\\sprite\\방패\\기사\\기사_남_가드",
+            AMARILLO,
+        );
+        let g = generador(files);
+        let lk = |shield| {
+            g.render(&Appearance {
+                job: 4008,
+                shield,
+                ..Appearance::default()
+            })
+            .unwrap()
+        };
+        let guard = lk(1);
+        assert!(tiene(&guard, AMARILLO) && !tiene(&guard, VERDE));
+        let propio = lk(2189);
+        assert!(tiene(&propio, VERDE) && !tiene(&propio, AMARILLO));
     }
 
     #[test]

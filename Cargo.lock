@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "rochargen-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "rochargen-formats",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "rochargen-formats"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "encoding_rs",
  "flate2",
@@ -558,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "rochargen-render"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "encoding_rs",
  "flate2",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "rochargen-server"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "axum",
  "http-body-util",
