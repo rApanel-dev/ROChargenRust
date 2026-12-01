@@ -10,7 +10,7 @@
 #   ├── LEEME.txt        qué es cada cosa y los comandos útiles
 #   ├── rochargen        el programa
 #   ├── rochargen.toml   la configuración
-#   └── cliente/         AQUÍ va tu cliente del juego (DATA.INI, .grf y data/)
+#   └── cliente/         AQUÍ va tu cliente del juego (sus .grf, DATA.INI si tiene, y data/)
 #
 # Fuera de ella solo quedan el servicio systemd y el acceso directo
 # /usr/local/bin/rochargen. Descarga el programa de la última versión y
@@ -112,7 +112,7 @@ Esta carpeta es tu generador de figuras de personajes. Todo está aquí:
 
   rochargen        el programa
   rochargen.toml   la configuración (puerto, caché, límites)
-  cliente/         tu cliente del juego: DATA.INI, los .grf y data/
+  cliente/         tu cliente del juego: los .grf, DATA.INI y data/
                    (léelo en cliente/LEEME.txt)
 
 Comandos útiles:
@@ -130,7 +130,7 @@ This folder is your character figure generator. Everything is here:
 
   rochargen        the program
   rochargen.toml   the configuration (port, cache, limits)
-  cliente/         your game client: DATA.INI, the .grf files and data/
+  cliente/         your game client: the .grf files, DATA.INI and data/
                    (see cliente/LEEME.txt)
 
 Useful commands:
@@ -151,8 +151,9 @@ ESPAÑOL
 Sube aquí los archivos de tu cliente de Ragnarok Online, ACTUALIZADOS (los
 mismos que tienen tus jugadores después de aplicar tus parches):
 
-  SÍ:  DATA.INI
-       los .grf que nombra el DATA.INI (data.grf, rdata.grf y los tuyos)
+  SÍ:  los .grf (data.grf, rdata.grf y los tuyos)
+       DATA.INI, si tu cliente lo tiene (los oficiales no lo traen: sin él
+       se usan rdata.grf y data.grf)
        la carpeta data/, si tu cliente la usa
 
   NO hace falta: el .exe, BGM/, System/, AI/, videos ni parches sin
@@ -171,8 +172,9 @@ ENGLISH
 Upload your Ragnarok Online client files here, UP TO DATE (the same files
 your players have after applying your patches):
 
-  YES: DATA.INI
-       the .grf files listed in DATA.INI (data.grf, rdata.grf and yours)
+  YES: the .grf files (data.grf, rdata.grf and yours)
+       DATA.INI, if your client has one (official clients do not: without
+       it, rdata.grf and data.grf are used)
        the data/ folder, if your client uses it
 
   NOT needed: the .exe, BGM/, System/, AI/, videos or unapplied patches
@@ -264,7 +266,8 @@ if compgen -G "$VIEJO_CONF_DIR/*.toml" >/dev/null; then
 fi
 
 # ── 4. Carpeta y cliente ─────────────────────────────────────────────────────
-tiene_data_ini() { [ -n "$(find -L "$1" -maxdepth 1 -iname data.ini -type f 2>/dev/null | head -1)" ]; }
+# Un cliente: DATA.INI, o al menos data.grf (los clientes oficiales no traen DATA.INI).
+tiene_data_ini() { [ -n "$(find -L "$1" -maxdepth 1 \( -iname data.ini -o -iname data.grf \) -type f 2>/dev/null | head -1)" ]; }
 
 paso "$(t "Carpeta $DIR" "Folder $DIR")"
 install -d -m 755 "$DIR"
@@ -273,7 +276,7 @@ EXISTE_CONF=0
 
 if [ -n "$CLIENTE_ORIGEN" ]; then
     CLIENTE_ORIGEN="${CLIENTE_ORIGEN%/}"
-    tiene_data_ini "$CLIENTE_ORIGEN" || falla "$(t "$CLIENTE_ORIGEN no tiene DATA.INI." "$CLIENTE_ORIGEN has no DATA.INI.")"
+    tiene_data_ini "$CLIENTE_ORIGEN" || falla "$(t "$CLIENTE_ORIGEN no tiene DATA.INI ni data.grf." "$CLIENTE_ORIGEN has no DATA.INI or data.grf.")"
     if [ -L "$CLIENTE" ] || [ ! -e "$CLIENTE" ]; then
         ln -sfn "$CLIENTE_ORIGEN" "$CLIENTE"
     elif [ "$(realpath "$CLIENTE")" != "$(realpath "$CLIENTE_ORIGEN")" ]; then
@@ -281,7 +284,7 @@ if [ -n "$CLIENTE_ORIGEN" ]; then
     fi
 elif ! tiene_data_ini "$CLIENTE"; then
     # Sin cliente propio: ¿hay uno en el servidor (roBrowser primero)?
-    mapfile -t CANDIDATOS < <(find /var/www /srv /opt /home -maxdepth 6 -iname data.ini -type f \
+    mapfile -t CANDIDATOS < <(find /var/www /srv /opt /home -maxdepth 6 \( -iname data.ini -o -iname data.grf \) -type f \
         -not -path '/srv/rochargen*' -printf '%h\n' 2>/dev/null | sort -u \
         | awk '{print (/remote-client/ ? 0 : 1) "\t" $0}' | sort | cut -f2-)
     ELEGIDO=""
@@ -307,12 +310,12 @@ elif ! tiene_data_ini "$CLIENTE"; then
         printf '  %s\n' \
             "$(t 'Sube los datos actualizados de tu cliente (como los tienen tus jugadores) a:' "Upload your client's up-to-date data (as your players have it) to:")" \
             "    $CLIENTE" \
-            "$(t 'Basta con el DATA.INI, los .grf que nombra y la carpeta data/ si la usas.' 'The DATA.INI, the .grf files it lists and the data/ folder (if you use it) are enough.')" \
+            "$(t 'Basta con los .grf, el DATA.INI si tu cliente lo tiene y la carpeta data/ si la usas.' 'The .grf files, the DATA.INI if your client has one and the data/ folder (if you use it) are enough.')" \
             "$(t "Detalle en $CLIENTE/LEEME.txt. Después vuelve a correr: sudo bash install.sh" "Details in $CLIENTE/LEEME.txt. Then run again: sudo bash install.sh")$( [ -z "$NOMBRE" ] || printf ' --nombre %s' "$NOMBRE")"
         falla "$(t "Falta el cliente en $CLIENTE (la carpeta ya está creada)." "The client is missing in $CLIENTE (the folder is ready).")"
     fi
 fi
-tiene_data_ini "$CLIENTE" || falla "$(t "$CLIENTE no tiene DATA.INI." "$CLIENTE has no DATA.INI.")"
+tiene_data_ini "$CLIENTE" || falla "$(t "$CLIENTE no tiene DATA.INI ni data.grf." "$CLIENTE has no DATA.INI or data.grf.")"
 if [ -L "$CLIENTE" ]; then
     ok "$(t "cliente/ → $(readlink "$CLIENTE") (enlace)" "cliente/ → $(readlink "$CLIENTE") (link)")"
 else
@@ -323,7 +326,7 @@ NO_LEGIBLES=0
 while IFS= read -r f; do
     runuser -u nobody -- test -r "$f" 2>/dev/null || { aviso "$(t "Sin permiso de lectura para todos: $f" "Not world-readable: $f")"; NO_LEGIBLES=1; }
 done < <(find -L "$CLIENTE" -maxdepth 1 \( -iname '*.grf' -o -iname data.ini \) -type f)
-[ "$NO_LEGIBLES" = 0 ] && ok "$(t 'DATA.INI y GRF legibles' 'DATA.INI and GRFs readable')" \
+[ "$NO_LEGIBLES" = 0 ] && ok "$(t 'GRF (y DATA.INI) legibles' 'GRFs (and DATA.INI) readable')" \
     || aviso "$(t "Corrige los permisos con: sudo chmod -R a+rX $CLIENTE/" "Fix the permissions with: sudo chmod -R a+rX $CLIENTE/")"
 
 # ── 5. Puerto ────────────────────────────────────────────────────────────────

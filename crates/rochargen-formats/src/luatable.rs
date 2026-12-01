@@ -20,8 +20,8 @@
 //! cierra.
 //!
 //! Los textos vienen en CP949 (coreano) y se convierten a UTF-8. Los `.lub`
-//! compilados (bytecode de Lua) no se leen: devuelven
-//! [`Error::UnsupportedVersion`] con un mensaje que pide la versión en texto.
+//! compilados (bytecode de Lua 5.1, como los de los clientes oficiales) se
+//! leen con [`crate::luac`], que tampoco ejecuta nada.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -72,7 +72,7 @@ impl Value {
         }
     }
 
-    fn to_key(&self) -> Option<Key> {
+    pub(crate) fn to_key(&self) -> Option<Key> {
         match self {
             Value::Num(n) if n.fract() == 0.0 => Some(Key::Int(*n as i64)),
             Value::Str(s) => Some(Key::Str(s.clone())),
@@ -312,10 +312,8 @@ impl LuaTables {
 
     fn parse(&mut self, source: &[u8], skip_functions: bool) -> Result<()> {
         if is_compiled(source) {
-            return Err(Error::UnsupportedVersion {
-                format: "LUA",
-                version: "tabla compilada (bytecode de Lua); hace falta la versión en texto".into(),
-            });
+            // Bytecode de Lua 5.1 (clientes oficiales): lector propio, sin ejecutar.
+            return crate::luac::load(&mut self.globals, source);
         }
         if source.len() > MAX_SOURCE {
             return Err(format_error("LUA", "archivo demasiado grande"));

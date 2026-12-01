@@ -382,8 +382,9 @@ fn run(cli: Cli) -> Res<()> {
             let c = Client::open(&cliente)?;
             let (mut si, mut no) = (0, Vec::new());
             for (id, nombre, ingles) in rochargen_render::jobs::JOBS {
-                let m = format!("data\\sprite\\인간족\\몸통\\남\\{nombre}_남.spr");
-                let f = format!("data\\sprite\\인간족\\몸통\\여\\{nombre}_여.spr");
+                let r = rochargen_render::jobs::race(*id).folder();
+                let m = format!("data\\sprite\\{r}\\몸통\\남\\{nombre}_남.spr");
+                let f = format!("data\\sprite\\{r}\\몸통\\여\\{nombre}_여.spr");
                 let (hm, hf) = (c.exists(&m), c.exists(&f));
                 if hm || hf {
                     si += 1;

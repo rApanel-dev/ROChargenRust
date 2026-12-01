@@ -426,19 +426,18 @@ impl Chargen {
             .ok_or_else(|| Error::NotFound(format!("clase {} sin sprite conocido", a.job)))?;
         let s = a.sex.folder();
         let direction = a.direction % 8;
+        let race = jobs::race(a.job);
+        let r = race.folder();
 
-        let body_palette = (a.clothes_color > 0)
-            .then(|| format!("data\\palette\\몸\\{job}_{s}_{}.pal", a.clothes_color));
+        let body_palette =
+            (a.clothes_color > 0).then(|| race.body_palette(job, s, a.clothes_color));
         let body = self.part(
-            &format!("data\\sprite\\인간족\\몸통\\{s}\\{job}_{s}"),
+            &format!("data\\sprite\\{r}\\몸통\\{s}\\{job}_{s}"),
             body_palette,
         )?;
         let head = self.part(
-            &format!("data\\sprite\\인간족\\머리통\\{s}\\{}_{s}", a.hair_style),
-            Some(format!(
-                "data\\palette\\머리\\머리{}_{s}_{}.pal",
-                a.hair_style, a.hair_color
-            )),
+            &format!("data\\sprite\\{r}\\머리통\\{s}\\{}_{s}", a.hair_style),
+            Some(race.hair_palette(a.hair_style, s, a.hair_color)),
         )?;
 
         // Accesorios de atrás hacia adelante. Uno que ocupa dos lugares (mismo
@@ -460,7 +459,7 @@ impl Chargen {
             (a.weapon > 0 && !a.head_only)
                 .then(|| Some((jobs::weapon_folder(a.job)?, self.tables.weapon(a.weapon)?)))
                 .flatten()
-                .map(|(dir, suffix)| format!("data\\sprite\\인간족\\{dir}\\{dir}_{s}{suffix}")),
+                .map(|(dir, suffix)| format!("data\\sprite\\{r}\\{dir}\\{dir}_{s}{suffix}")),
         )?;
         let shield = self.optional_part(
             (a.shield > 0 && !a.head_only)
@@ -1195,7 +1194,7 @@ mod tests {
     }
 
     #[test]
-    fn una_tabla_compilada_da_un_aviso_y_no_impide_dibujar() {
+    fn una_tabla_compilada_danada_da_un_aviso_y_no_impide_dibujar() {
         let mut files = base((0, 0));
         files.push((
             format!("{DATAINFO}weapontable.lub"),
@@ -1210,7 +1209,7 @@ mod tests {
         assert!(g
             .warnings()
             .iter()
-            .any(|w| w.starts_with("weapontable.lub") && w.contains("compilada")));
+            .any(|w| w.starts_with("weapontable.lub") && w.contains("LUAC")));
         let img = g
             .render(&Appearance {
                 weapon: 2,

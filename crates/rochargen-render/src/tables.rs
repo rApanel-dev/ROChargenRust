@@ -2,9 +2,9 @@
 //! (prendas de espalda) y el orden de dibujo de las capas.
 //!
 //! Se leen con [`LuaTables::load_data`]: datos sí, funciones se saltan sin
-//! ejecutarse. Si una tabla falta o está compilada (bytecode de Lua), esa
-//! parte queda apagada y se anota un aviso en [`Tables::warnings`]; el resto
-//! del personaje se dibuja igual.
+//! ejecutarse, en texto o compiladas (bytecode de Lua 5.1). Si una tabla
+//! falta o no se puede leer, esa parte queda apagada y se anota un aviso en
+//! [`Tables::warnings`]; el resto del personaje se dibuja igual.
 
 use std::collections::{HashMap, HashSet};
 
@@ -102,7 +102,7 @@ impl Tables {
         t
     }
 
-    /// Lee cada archivo (la primera versión en texto que encuentre en las
+    /// Lee cada archivo (la primera versión legible que encuentre en las
     /// carpetas). Devuelve `false` y anota un aviso si alguno no se pudo leer.
     fn read(
         &mut self,
@@ -127,9 +127,20 @@ impl Tables {
                         break;
                     }
                 };
+                // Texto o bytecode de Lua 5.1: los dos se leen sin ejecutar nada.
+                // Si una versión compilada no se entiende, se prueba la siguiente carpeta.
                 if is_compiled(&data) {
-                    compiled = true;
-                    continue;
+                    match lua.load_data(&data) {
+                        Ok(()) => {
+                            loaded = true;
+                            break;
+                        }
+                        Err(e) => {
+                            compiled = true;
+                            self.warnings.push(format!("{file}: {e}"));
+                            continue;
+                        }
+                    }
                 }
                 match lua.load_data(&data) {
                     Ok(()) => loaded = true,
@@ -138,11 +149,7 @@ impl Tables {
                 break;
             }
             if !loaded {
-                if compiled {
-                    self.warnings.push(format!(
-                        "{file}: tabla compilada (bytecode de Lua); hace falta la versión en texto"
-                    ));
-                } else if !self.warnings.iter().any(|w| w.starts_with(file)) {
+                if !compiled && !self.warnings.iter().any(|w| w.starts_with(file)) {
                     self.warnings.push(format!("{file}: no está en el cliente"));
                 }
                 ok = false;

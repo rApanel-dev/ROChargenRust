@@ -74,6 +74,9 @@ fn index_loose(root: &Path) -> HashMap<String, PathBuf> {
     out
 }
 
+/// GRF que se usan, en este orden, cuando la carpeta no tiene `DATA.INI`.
+pub const DEFAULT_GRFS: [&str; 2] = ["rdata.grf", "data.grf"];
+
 /// Lee la sección `[Data]` de un `DATA.INI` y devuelve los GRF por prioridad.
 pub fn parse_data_ini(text: &str) -> Vec<String> {
     let mut in_data = false;
@@ -130,13 +133,28 @@ fn find_case_insensitive(dir: &Path, name: &str) -> Option<PathBuf> {
 }
 
 impl Client {
-    /// Abre el cliente de una carpeta con `DATA.INI` y sus GRF.
+    /// Abre el cliente de una carpeta con sus GRF. El orden sale del
+    /// `DATA.INI`; si no hay (los clientes oficiales no lo traen), se usan los
+    /// GRF estándar que existan: `rdata.grf` y después `data.grf`.
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
         let dir = dir.as_ref();
-        let ini = find_case_insensitive(dir, "DATA.INI")
-            .ok_or_else(|| Error::NotFound(format!("{}/DATA.INI", dir.display())))?;
-        let text = fs::read(&ini)?;
-        let names = parse_data_ini(&String::from_utf8_lossy(&text));
+        let names = match find_case_insensitive(dir, "DATA.INI") {
+            Some(ini) => parse_data_ini(&String::from_utf8_lossy(&fs::read(&ini)?)),
+            None => {
+                let names: Vec<String> = DEFAULT_GRFS
+                    .iter()
+                    .filter(|n| find_case_insensitive(dir, n).is_some())
+                    .map(|n| n.to_string())
+                    .collect();
+                if names.is_empty() {
+                    return Err(Error::NotFound(format!(
+                        "{}: ni DATA.INI ni data.grf",
+                        dir.display()
+                    )));
+                }
+                names
+            }
+        };
 
         let mut grfs = Vec::with_capacity(names.len());
         for name in names {
@@ -278,6 +296,30 @@ mod tests {
         assert!(c.exists(ruta));
         assert_eq!(c.read(ruta).unwrap(), b"suelto");
         assert!(c.read("data\\..\\DATA.INI").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sin_data_ini_usa_los_grf_estandar() {
+        let dir =
+            std::env::temp_dir().join(format!("rochargen-vfs-oficial-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(Client::open(&dir).is_err(), "carpeta vacía: error claro");
+
+        fs::write(
+            dir.join("Data.GRF"),
+            crate::grf::tests::build_grf_version(&[("data\\a.txt", b"oficial", 0)], 0x300),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("rdata.grf"),
+            build_grf(&[("data\\a.txt", b"rdata", 0)]),
+        )
+        .unwrap();
+        let c = Client::open(&dir).unwrap();
+        assert_eq!(c.grfs().len(), 2);
+        assert_eq!(c.read("data\\a.txt").unwrap(), b"rdata", "rdata.grf manda");
         let _ = fs::remove_dir_all(&dir);
     }
 }

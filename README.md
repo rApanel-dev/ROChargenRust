@@ -21,8 +21,13 @@ Es la evolución de la idea de **ROChargen**, escrita desde cero en Rust.
 - Solo la cabeza, para avatares y listas.
 - PNG y WebP; animaciones en APNG y GIF; escalado sin borrosidad (*pixel art*).
 - Lienzo fijo para alinear varias figuras (por ejemplo, un podio).
+- Todas las clases: básicas, segundas, trascendidas, terceras, cuartas,
+  extendidas (Kagerou, Oboro, Rebellion, Star Emperor, Soul Reaper, Hyper
+  Novice…) y Doram (Summoner, Spirit Handler), con sus monturas.
 - Respeta lo que tenga tu cliente: peinados, paletas de colores y accesorios
   propios, carpeta `data/` suelta y GRF.
+- Funciona con clientes oficiales recientes: GRF 0x200 y 0x300, tablas Lua en
+  texto o compiladas y sin `DATA.INI`.
 - Rápido y liviano: un solo programa de unos 3 MB, con caché y `ETag`.
 - Seguro: no se conecta a la base de datos del juego, no ejecuta código del
   cliente y corre sin permisos.
@@ -58,8 +63,8 @@ clientes en un mismo servidor. Todo está en
 ## Lo que necesitas
 
 - Un servidor Linux x86_64.
-- **Tu cliente del juego en `/srv/rochargen/cliente`**: el `DATA.INI`, sus GRF
-  y la carpeta `data/` si la usas. Si tienes roBrowser, el instalador te ofrece
+- **Tu cliente del juego en `/srv/rochargen/cliente`**: sus GRF, el `DATA.INI`
+  si lo tiene y la carpeta `data/` si la usas. Si tienes roBrowser, el instalador te ofrece
   enlazar su cliente sin copiar nada. Qué subir y cómo, en
   [docs/INSTALAR.md](docs/INSTALAR.md#subir-tu-cliente) y en el `LEEME.txt` que
   el instalador deja dentro de la carpeta.

@@ -23,7 +23,7 @@ ROChargenRust vive en **una sola carpeta**, siempre la misma:
 ├── LEEME.txt          qué es cada cosa y los comandos útiles
 ├── rochargen          el programa
 ├── rochargen.toml     la configuración
-└── cliente/           AQUÍ va tu cliente del juego (DATA.INI, .grf y data/)
+└── cliente/           AQUÍ va tu cliente del juego (sus .grf, DATA.INI y data/)
     └── LEEME.txt      qué subir y qué no
 ```
 
@@ -36,7 +36,9 @@ directo `/usr/local/bin/rochargen` para usar la consola.
 - Un servidor Linux x86_64 (el programa es estático: corre en cualquier
   distribución).
 - **Los archivos de tu cliente** de Ragnarok Online en `/srv/rochargen/cliente`:
-  el `DATA.INI` y sus GRF (versión 0x200). ROChargenRust **solo los lee**; no
+  sus GRF (versiones 0x200 y 0x300) y el `DATA.INI` si tu cliente lo tiene
+  (los clientes oficiales no lo traen: sin él se usan `rdata.grf` y
+  `data.grf`). ROChargenRust **solo los lee**; no
   los publica en la web.
   - **Si usas roBrowser**, ya están en el servidor: el instalador te ofrece
     dejar `cliente/` como **enlace** a la carpeta `remote-client/resources`,
@@ -44,9 +46,10 @@ directo `/usr/local/bin/rochargen` para usar la consola.
   - **Si no**, súbelos tú (ver «Subir tu cliente»).
 - Si el cliente tiene carpeta `data/` suelta, se lee primero (como el juego)
   y **sin distinguir mayúsculas**, igual que en Windows.
-- Las tablas Lua del cliente (`accessoryid.lub`, `weapontable.lub`…) en texto.
-  Si alguna está compilada, esa parte (por ejemplo, las armas) no se dibuja y
-  `/health` lo avisa.
+- Las tablas Lua del cliente (`accessoryid.lub`, `weapontable.lub`…) en texto
+  o compiladas (bytecode de Lua 5.1, como en los clientes oficiales). Se leen
+  sin ejecutar nada. Si alguna no se puede leer, esa parte (por ejemplo, las
+  armas) no se dibuja y `/health` lo avisa.
 
 ## Subir tu cliente
 
@@ -66,9 +69,9 @@ aplicar todas tus actualizaciones (las que reparte tu *patcher*). Si subes un
 cliente viejo, lo que agregaste después (accesorios, peinados, paletas) no
 aparecerá en las figuras. No hace falta todo:
 
-- El `DATA.INI`.
-- Los GRF que nombra el `DATA.INI` (por ejemplo, `data.grf`, `rdata.grf` y los
-  tuyos).
+- Los GRF (por ejemplo, `data.grf`, `rdata.grf` y los tuyos).
+- El `DATA.INI`, si tu cliente lo tiene. Los clientes oficiales no lo traen:
+  sin él se usan `rdata.grf` y después `data.grf`.
 - La carpeta `data/`, si tu cliente la usa (archivos sueltos, traducciones,
   tus paletas y peinados).
 
@@ -89,8 +92,8 @@ sudo bash install.sh
 y reinicia el servicio (`sudo systemctl restart rochargen`). Las figuras se
 actualizan solas en los navegadores.
 
-**Límite:** solo se leen GRF de versión **0x200**, la más común. Los GRF 0x300
-(de más de 4 GB) todavía no están soportados.
+**Versiones:** se leen GRF **0x200** (la más común) y **0x300** (los clientes
+oficiales recientes, de más de 4 GB).
 
 Elige **una** de las formas de instalarlo.
 
@@ -253,7 +256,7 @@ mandan sobre el archivo:
 
 | Clave | Variable | Por defecto | Qué es |
 |---|---|---|---|
-| `cliente` | `ROCHARGEN_CLIENTE` | (obligatoria) | Carpeta del cliente con `DATA.INI` |
+| `cliente` | `ROCHARGEN_CLIENTE` | (obligatoria) | Carpeta del cliente (sus GRF y, si tiene, `DATA.INI`) |
 | `escuchar` | `ROCHARGEN_ESCUCHAR` | `127.0.0.1:8095` | Dirección y puerto |
 | `cache_mb` | `ROCHARGEN_CACHE_MB` | `64` | Memoria para imágenes generadas |
 | `cache_partes` | `ROCHARGEN_CACHE_PARTES` | `256` | Partes de personajes guardadas en memoria |

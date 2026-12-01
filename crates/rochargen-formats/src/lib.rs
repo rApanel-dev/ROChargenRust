@@ -18,6 +18,7 @@ pub mod des;
 pub mod error;
 pub mod grf;
 pub mod imf;
+pub mod luac;
 pub mod luatable;
 pub mod pal;
 mod reader;
