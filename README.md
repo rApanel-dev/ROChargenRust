@@ -20,7 +20,7 @@ Es la evolución de la idea de **ROChargen**, escrita desde cero en Rust.
   caminando, atacando…
 - Solo la cabeza, para avatares y listas.
 - PNG y WebP; animaciones en APNG y GIF; escalado sin borrosidad (*pixel art*).
-- Lienzo fijo para alinear varias figuras (por ejemplo, un podio).
+- Lienzo fijo para alinear varias figuras (por ejemplo, un podio), con los pies centrados o en el punto que elijas (`canvas=290x205@145,155`).
 - Todas las clases: básicas, segundas, trascendidas, terceras, cuartas,
   extendidas (Kagerou, Oboro, Rebellion, Star Emperor, Soul Reaper, Hyper
   Novice…) y Doram (Summoner, Spirit Handler), con sus monturas.
@@ -117,7 +117,8 @@ escudo con el personaje parado: se ven en guardia y al atacar.
 
 **Salida:** el formato sale de la extensión (`.png`, `.webp` o `.gif`).
 `--animar` dibuja todos los fotogramas (APNG o GIF), `--escala 1-8` agranda
-píxel a píxel, `--lienzo 120x160` usa un lienzo fijo y `--podio`, uno de
+píxel a píxel, `--lienzo 120x160` usa un lienzo fijo (`--lienzo 290x205@145,155`
+pone los pies en 145,155) y `--podio`, uno de
 180×150 con los pies en el mismo punto.
 
 ## Para desarrolladores

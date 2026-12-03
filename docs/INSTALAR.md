@@ -284,7 +284,7 @@ responde `400` con el motivo.
 | `head` | `0`-`2`: hacia dónde mira la cabeza parado o sentado | |
 | `shadow` | `1` (por defecto) / `0` | |
 | `view` | `full` (por defecto) / `head`: solo la cabeza, para avatares (parada si no se indica `action`) | |
-| `canvas` | `crop` (por defecto), `podium` (180×150, pies alineados) o `ANCHOxALTO` | |
+| `canvas` | `crop` (por defecto), `podium` (180×150, pies alineados), `ANCHOxALTO` (pies centrados, a un octavo del alto desde abajo) o `ANCHOxALTO@X,Y` (pies en X,Y: más lugar abajo para un personaje caído o a los lados para una montura; p. ej. `290x205@145,155`) | |
 | `scale` | `1`-`4` | |
 | `format` | `png` (por defecto), `webp`, `apng`, `gif` | |
 | `anim` | `0` / `1`: todos los fotogramas (APNG o GIF) | |

@@ -191,22 +191,22 @@ pub fn parse(query: &str, limits: Limits) -> Result<Request, String> {
                 canvas = match v.to_ascii_lowercase().as_str() {
                     "crop" => Canvas::Crop,
                     "podium" => Canvas::podium(),
-                    other => {
-                        let size = other
-                            .split_once('x')
-                            .and_then(|(w, h)| {
-                                Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
-                            })
-                            .filter(|(w, h)| {
-                                (1..=limits.max_side).contains(w)
-                                    && (1..=limits.max_side).contains(h)
-                            });
-                        let max = limits.max_side;
-                        let (w, h) = size.ok_or_else(|| {
-                            format!("«canvas» debe ser crop, podium o ANCHOxALTO (cada lado de 1 a {max})")
-                        })?;
-                        Canvas::fixed(w, h)
-                    }
+                    // ANCHOxALTO (pies centrados) o ANCHOxALTO@X,Y (pies en X,Y).
+                    other => Canvas::parse_fixed(other)
+                        .filter(|c| match *c {
+                            Canvas::Fixed { width, height, .. } => {
+                                (1..=limits.max_side).contains(&width)
+                                    && (1..=limits.max_side).contains(&height)
+                            }
+                            Canvas::Crop => false,
+                        })
+                        .ok_or_else(|| {
+                            let max = limits.max_side;
+                            format!(
+                                "«canvas» debe ser crop, podium, ANCHOxALTO o ANCHOxALTO@X,Y \
+                                 (cada lado de 1 a {max}; los pies X,Y dentro del lienzo)"
+                            )
+                        })?,
                 }
             }
             _ => return Err(format!("parámetro desconocido: «{name}»")),
@@ -277,6 +277,15 @@ mod tests {
         assert_eq!((r.scale, r.format, r.animate), (2, Format::Webp, false));
         assert_eq!(r.canvas, Canvas::podium());
         assert_eq!(parse("", L).unwrap().format, Format::Png);
+        assert_eq!(
+            parse("canvas=290x205@145,155", L).unwrap().canvas,
+            Canvas::Fixed {
+                width: 290,
+                height: 205,
+                feet_x: 145,
+                feet_y: 155,
+            }
+        );
     }
 
     #[test]
@@ -290,6 +299,9 @@ mod tests {
             ("canvas=0x10", "«canvas»"),
             ("canvas=600x10", "«canvas»"),
             ("canvas=../../etc", "«canvas»"),
+            ("canvas=10x10@11,5", "«canvas»"),
+            ("canvas=600x10@1,1", "«canvas»"),
+            ("canvas=10x10@5", "«canvas»"),
             ("sex=x", "«sex»"),
             ("format=bmp", "«format»"),
             ("format=webp&anim=1", "WebP animado"),
@@ -312,6 +324,9 @@ mod tests {
         // Animada: el fotograma no cuenta; png + anim = apng.
         assert_eq!(k("anim=1&frame=3"), k("format=apng"));
         assert_ne!(k("dir=1"), k("dir=2"));
+        // Los pies explícitos en el lugar de siempre dan la misma imagen.
+        assert_eq!(k("canvas=160x170"), k("canvas=160x170@80,149"));
+        assert_ne!(k("canvas=160x170"), k("canvas=160x170@80,140"));
         // Cabeza sola: parada por defecto, y el equipo no cuenta.
         let r = parse("view=head&weapon=2", L).unwrap();
         assert!(r.appearance.head_only);

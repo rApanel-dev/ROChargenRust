@@ -180,6 +180,37 @@ impl Canvas {
         Canvas::fixed(PODIUM_WIDTH, PODIUM_HEIGHT)
     }
 
+    /// Lee un lienzo fijo escrito como texto:
+    /// - `ANCHOxALTO`: pies centrados, como [`Canvas::fixed`].
+    /// - `ANCHOxALTO@X,Y`: pies en `(X, Y)`, que debe quedar dentro del
+    ///   lienzo. Sirve para dejar más lugar abajo (un personaje caído) o a los
+    ///   lados (una montura) sin agrandar todo el lienzo.
+    ///
+    /// No revisa el lado máximo: cada uso tiene el suyo (ver [`Canvas::MAX_SIDE`]).
+    pub fn parse_fixed(text: &str) -> Option<Self> {
+        let text = text.trim().to_ascii_lowercase();
+        let (size, feet) = match text.split_once('@') {
+            Some((size, feet)) => (size, Some(feet)),
+            None => (text.as_str(), None),
+        };
+        let (w, h) = size.split_once('x')?;
+        let (width, height): (u32, u32) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+        let Some(feet) = feet else {
+            return Some(Canvas::fixed(width, height));
+        };
+        let (x, y) = feet.split_once(',')?;
+        let (feet_x, feet_y): (u32, u32) = (x.trim().parse().ok()?, y.trim().parse().ok()?);
+        if feet_x > width || feet_y > height {
+            return None;
+        }
+        Some(Canvas::Fixed {
+            width,
+            height,
+            feet_x: feet_x as i32,
+            feet_y: feet_y as i32,
+        })
+    }
+
     fn check(self) -> Result<()> {
         if let Canvas::Fixed { width, height, .. } = self {
             if !(1..=Self::MAX_SIDE).contains(&width) || !(1..=Self::MAX_SIDE).contains(&height) {
@@ -1386,6 +1417,51 @@ mod tests {
                 feet_y: (PODIUM_HEIGHT - PODIUM_HEIGHT / 8) as i32,
             }
         );
+    }
+
+    #[test]
+    fn lee_el_lienzo_con_y_sin_la_posicion_de_los_pies() {
+        assert_eq!(
+            Canvas::parse_fixed("120x160"),
+            Some(Canvas::fixed(120, 160))
+        );
+        assert_eq!(
+            Canvas::parse_fixed(" 290X205@145, 155 "),
+            Some(Canvas::Fixed {
+                width: 290,
+                height: 205,
+                feet_x: 145,
+                feet_y: 155,
+            })
+        );
+        // Los pies pueden ir en el borde, pero no fuera.
+        assert!(Canvas::parse_fixed("10x20@10,20").is_some());
+        for malo in [
+            "10x20@11,5",
+            "10x20@5,21",
+            "10x20@-1,5",
+            "10x20@",
+            "10x20@5",
+            "10x20@5,",
+            "x20",
+            "10x",
+            "10",
+            "",
+            "10x20@5,5@1,1",
+            "10x20@a,b",
+        ] {
+            assert_eq!(Canvas::parse_fixed(malo), None, "{malo}");
+        }
+
+        // Los pies quedan donde se pidió: el cuerpo (2×2 centrado en el
+        // origen) ocupa los píxeles 6-7 × 2-3 con los pies en (7, 3).
+        let g = generador(base((0, 0)));
+        let lienzo = Canvas::parse_fixed("12x8@7,3").unwrap();
+        let img = g.render_on(&Appearance::default(), lienzo).unwrap();
+        assert_eq!((img.width, img.height), (12, 8));
+        let alfa = |x: u32, y: u32| img.pixels[((y * img.width + x) * 4 + 3) as usize];
+        assert_eq!((alfa(6, 2), alfa(7, 3)), (255, 255));
+        assert_eq!(alfa(8, 4), 0);
     }
 
     #[test]

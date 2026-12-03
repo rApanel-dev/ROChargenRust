@@ -116,7 +116,8 @@ enum Cmd {
         /// cada lado.
         #[arg(long, default_value_t = 0)]
         cabeza: u8,
-        /// Lienzo fijo ANCHOxALTO (p. ej. 120x160), con los pies centrados.
+        /// Lienzo fijo ANCHOxALTO (p. ej. 120x160), con los pies centrados, o
+        /// ANCHOxALTO@X,Y con los pies en X,Y (p. ej. 290x205@145,155).
         /// Sin esto, la imagen se recorta al contenido.
         #[arg(long, conflicts_with = "podio")]
         lienzo: Option<String>,
@@ -209,14 +210,15 @@ fn save_png(path: &Path, img: &Image) -> Res<()> {
     Ok(())
 }
 
-/// `ANCHOxALTO` → lienzo fijo.
+/// `ANCHOxALTO` o `ANCHOxALTO@X,Y` → lienzo fijo (el lado máximo lo revisa el dibujo).
 fn parse_canvas(text: &str) -> Res<Canvas> {
-    let (w, h) = text
-        .to_ascii_lowercase()
-        .split_once('x')
-        .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
-        .ok_or_else(|| format!("lienzo «{text}» inválido: usa ANCHOxALTO, p. ej. 120x160"))?;
-    Ok(Canvas::fixed(w, h))
+    Canvas::parse_fixed(text).ok_or_else(|| {
+        format!(
+            "lienzo «{text}» inválido: usa ANCHOxALTO (p. ej. 120x160) o ANCHOxALTO@X,Y \
+             con los pies dentro del lienzo (p. ej. 290x205@145,155)"
+        )
+        .into()
+    })
 }
 
 fn run(cli: Cli) -> Res<()> {
