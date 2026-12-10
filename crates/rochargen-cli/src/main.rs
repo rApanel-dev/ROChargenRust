@@ -47,7 +47,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ActCmd,
     },
-    /// Inicia el servicio HTTP (GET /character y /health). La configuración
+    /// Inicia el servicio HTTP (GET /character, /item y /health). La configuración
     /// sale del archivo TOML indicado y de las variables ROCHARGEN_*.
     Servir {
         /// Archivo de configuración (por ejemplo /srv/rochargen/rochargen.toml).

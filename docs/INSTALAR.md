@@ -88,9 +88,17 @@ sudo chmod -R a+rX /srv/rochargen/cliente
 sudo bash install.sh
 ```
 
-**Cuando publiques un parche nuevo:** sube de nuevo los archivos que cambiaron
-y reinicia el servicio (`sudo systemctl restart rochargen`). Las figuras se
-actualizan solas en los navegadores.
+**Con rApanel:** si tu rApanel tiene la sección **Archivos GRF** (Admin →
+Archivos GRF), sube los GRF a la carpeta que muestra ahí
+(`storage/app/grf/` de rApanel) en vez de a `/srv/rochargen/cliente`. El
+instalador la encuentra y la pone primera en `rochargen.toml`; ROChargenRust
+la usa apenas tenga un cliente, y `cliente/` solo mientras esté vacía.
+
+**Cuando publiques un parche nuevo:** sube de nuevo los archivos que cambiaron.
+No hace falta reiniciar: cada minuto el servicio revisa si cambiaron los GRF y,
+cuando terminan de subirse, vuelve a abrir el cliente solo (en el registro
+aparece «cliente recargado»). Las figuras se actualizan solas en los
+navegadores.
 
 **Versiones:** se leen GRF **0x200** (la más común) y **0x300** (los clientes
 oficiales recientes, de más de 4 GB).
@@ -256,7 +264,7 @@ mandan sobre el archivo:
 
 | Clave | Variable | Por defecto | Qué es |
 |---|---|---|---|
-| `cliente` | `ROCHARGEN_CLIENTE` | (obligatoria) | Carpeta del cliente (sus GRF y, si tiene, `DATA.INI`) |
+| `cliente` | `ROCHARGEN_CLIENTE` | (obligatoria) | Carpeta del cliente (sus GRF y, si tiene, `DATA.INI`), o una lista de carpetas: se usa la primera que tenga un cliente (en la variable, separadas por `:`) |
 | `escuchar` | `ROCHARGEN_ESCUCHAR` | `127.0.0.1:8095` | Dirección y puerto |
 | `cache_mb` | `ROCHARGEN_CACHE_MB` | `64` | Memoria para imágenes generadas |
 | `cache_partes` | `ROCHARGEN_CACHE_PARTES` | `256` | Partes de personajes guardadas en memoria |
@@ -265,6 +273,20 @@ mandan sobre el archivo:
 | `max_escala` | `ROCHARGEN_MAX_ESCALA` | `4` | Escala máxima aceptada (1-8) |
 | `max_lado` | `ROCHARGEN_MAX_LADO` | `512` | Lado máximo de `canvas=ANCHOxALTO` |
 | `cache_navegador_s` | `ROCHARGEN_CACHE_NAVEGADOR_S` | `86400` | `Cache-Control` de las imágenes |
+| `recargar_s` | `ROCHARGEN_RECARGAR_S` | `60` | Cada cuántos segundos revisa si cambiaron los GRF (`0` = nunca) |
+
+**Varias carpetas:** con `cliente = ["/var/www/rapanel/storage/app/grf",
+"cliente"]` se usa la primera que tenga un cliente (un `DATA.INI`, un
+`data.grf` o un `rdata.grf`). Las carpetas **no se mezclan**: se usa una sola.
+Una carpeta vacía o que no existe se salta, y `/health` dice cuál se usa y por
+qué se saltaron las otras.
+
+**Recarga:** cada `recargar_s` segundos se mira el tamaño y la fecha de los
+GRF, del `DATA.INI` y de `data/` en todas las carpetas (no se leen los GRF).
+Si cambiaron y en la revisión siguiente siguen igual (la subida terminó), se
+abre el cliente nuevo mientras el anterior sigue atendiendo, y se cambia de
+golpe. Si el cliente nuevo no abre (un GRF dañado), sigue el anterior y
+`/health` lo avisa.
 
 ## Parámetros de `/character`
 
@@ -296,11 +318,43 @@ Respuestas: `200` con la imagen; `304` si el navegador ya la tiene (`ETag`);
 `400` parámetros inválidos; `404` algo que el cliente no tiene (por ejemplo,
 un peinado que no existe); `503` si el servicio está ocupado.
 
+## Parámetros de `/item`
+
+La imagen de un ítem, tal como está en el cliente (sin recortes ni cambios de
+tamaño: los íconos oficiales miden 24×24 y las imágenes grandes 75×100). El
+magenta del fondo queda transparente.
+
+| Parámetro | Valores | Qué es |
+|---|---|---|
+| `sprite` | texto, **obligatorio** | `identifiedResourceName` del ítem en el itemInfo (por ejemplo `빨간포션`), en UTF-8 y codificado para la URL |
+| `tipo` | `icono` (por defecto) / `grande` | El ícono del inventario (`texture\유저인터페이스\item\`) o la imagen grande de la descripción (`texture\유저인터페이스\collection\`) |
+| `scale` | `1`-`4` | |
+| `format` | `png` (por defecto), `webp` | |
+
+Solo se leen esas dos carpetas del cliente: el `sprite` no puede tener `\`,
+`/`, `:` ni `..`, ni pasar de 100 caracteres. Mayúsculas y minúsculas dan lo
+mismo, como en el juego.
+
+Respuestas: `200` con la imagen; `304`; `400` parámetros inválidos; `404` si
+el cliente no tiene esa imagen; `500` si el BMP está dañado.
+
+## `/health`
+
+Estado en JSON: `version`, `grf` (los GRF en uso), `avisos` (tablas que no se
+pudieron leer, o una recarga que falló), `cache`, y además:
+
+- `cliente`: `carpeta` (la que se usa), `carpetas` (la lista configurada),
+  `saltadas` (carpeta y motivo), `huella` (cambia con cada parche),
+  `grf_detalle` (nombre, bytes, versión y cantidad de archivos de cada GRF) y
+  `data_suelta`.
+- `recarga`: `cada_s`, `ultima` (segundos Unix de la última recarga) y `error`.
+
 ## Actualizar
 
 - **El programa:** vuelve a correr `install.sh`, o reemplaza el binario (o la
   imagen) y reinicia (`sudo systemctl restart rochargen`).
-- **El cliente del juego (un parche nuevo):** reinicia el servicio después de
-  actualizar los GRF. Los GRF se abren al arrancar, y la huella del cliente
-  (tamaño y fecha de cada GRF) forma parte del `ETag`: al reiniciar, los
-  navegadores reciben las imágenes nuevas.
+- **El cliente del juego (un parche nuevo):** basta con subir los GRF; el
+  servicio los nota en un minuto (`recargar_s`). La huella del cliente (tamaño
+  y fecha de cada GRF) forma parte del `ETag`: después de la recarga, los
+  navegadores reciben las imágenes nuevas. Con `recargar_s = 0`, reinicia el
+  servicio después de actualizar los GRF.

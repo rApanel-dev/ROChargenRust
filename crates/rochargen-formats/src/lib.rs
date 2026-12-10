@@ -1,6 +1,7 @@
 //! Lectores de los formatos del cliente de Ragnarok Online.
 //!
 //! - [`grf`]: contenedores GRF (versión 0x200), con su cifrado y compresión.
+//! - [`bmp`]: imágenes BMP (íconos de ítems), con el magenta transparente.
 //! - [`vfs`]: el «cliente» completo: `DATA.INI`, varios GRF por prioridad y la
 //!   carpeta `data/` suelta por encima, como hace el juego.
 //! - [`spr`]: sprites (imágenes con paleta y RGBA).
@@ -14,6 +15,7 @@
 //! memoria, así que un archivo dañado devuelve un error en vez de colgarse.
 
 pub mod act;
+pub mod bmp;
 pub mod des;
 pub mod error;
 pub mod grf;

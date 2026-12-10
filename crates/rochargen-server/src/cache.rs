@@ -55,6 +55,12 @@ impl ByteCache {
         self.map.insert(key, (data, self.tick));
     }
 
+    /// Vacía la caché (al recargar el cliente).
+    pub fn clear(&mut self) {
+        self.map.clear();
+        self.bytes = 0;
+    }
+
     pub fn len(&self) -> usize {
         self.map.len()
     }

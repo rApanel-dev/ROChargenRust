@@ -7,6 +7,10 @@
 # (/srv/rochargen/cliente). Ahí subes tu cliente; también puede ser un enlace
 # a la carpeta «resources» del remote-client de roBrowser. Acepta rutas
 # absolutas. Obligatoria.
+# También acepta una lista: se usa la primera carpeta que tenga un cliente
+# (las carpetas no se mezclan). Con rApanel, el instalador pone primero sus
+# Archivos GRF:
+#   cliente = ["/var/www/rapanel/storage/app/grf", "cliente"]
 cliente = "cliente"
 
 # Dónde escucha. Déjalo en 127.0.0.1 y publícalo detrás de nginx o Apache.
@@ -32,3 +36,7 @@ max_lado = 512
 
 # Cuánto puede guardar el navegador cada imagen, en segundos (1 día).
 cache_navegador_s = 86400
+
+# Cada cuántos segundos revisar si cambiaron los GRF (un parche nuevo) para
+# volver a abrir el cliente sin reiniciar. 0 = no revisar.
+recargar_s = 60

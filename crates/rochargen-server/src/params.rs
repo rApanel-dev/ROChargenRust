@@ -1,8 +1,11 @@
-//! Parámetros de `GET /character`: lectura estricta y normalización.
+//! Parámetros de `GET /character` y `GET /item`: lectura estricta y
+//! normalización.
 //!
-//! Solo se aceptan números y valores de una lista fija: ningún texto del
-//! usuario llega a una ruta del cliente. Un parámetro desconocido, repetido o
-//! fuera de rango es un error 400 con un mensaje claro.
+//! En `/character` solo se aceptan números y valores de una lista fija:
+//! ningún texto del usuario llega a una ruta del cliente. En `/item`, el único
+//! texto es el nombre del sprite, que se valida aparte y solo puede apuntar a
+//! dos carpetas fijas del cliente. Un parámetro desconocido, repetido o fuera
+//! de rango es un error 400 con un mensaje claro.
 
 use std::collections::HashSet;
 
@@ -249,6 +252,120 @@ pub fn parse(query: &str, limits: Limits) -> Result<Request, String> {
         scale,
         format,
         animate,
+    })
+}
+
+/// Qué imagen del ítem se pide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    /// El ícono del inventario (`texture\유저인터페이스\item\`).
+    Icon,
+    /// La imagen grande de la descripción (`texture\유저인터페이스\collection\`).
+    Large,
+}
+
+impl ItemKind {
+    /// Carpeta del cliente donde está la imagen.
+    pub fn folder(self) -> &'static str {
+        match self {
+            ItemKind::Icon => "data\\texture\\유저인터페이스\\item\\",
+            ItemKind::Large => "data\\texture\\유저인터페이스\\collection\\",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            ItemKind::Icon => "icono",
+            ItemKind::Large => "grande",
+        }
+    }
+}
+
+/// Largo máximo del nombre del sprite, en caracteres.
+pub const MAX_SPRITE: usize = 100;
+
+/// Una petición de `GET /item` ya validada.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemRequest {
+    /// `identifiedResourceName` del itemInfo, en UTF-8.
+    pub sprite: String,
+    pub kind: ItemKind,
+    pub scale: u32,
+    pub format: Format,
+}
+
+impl ItemRequest {
+    /// Ruta del BMP dentro del cliente.
+    pub fn path(&self) -> String {
+        format!("{}{}.bmp", self.kind.folder(), self.sprite)
+    }
+
+    /// Clave canónica (el sprite sin distinguir mayúsculas ASCII, como el cliente).
+    pub fn key(&self) -> String {
+        format!(
+            "item|{}|{}|x{}|{}",
+            self.kind.name(),
+            self.sprite.to_ascii_lowercase(),
+            self.scale,
+            self.format.name()
+        )
+    }
+}
+
+/// Lee la consulta de `GET /item?sprite=빨간포션&tipo=icono&format=png&scale=1`.
+pub fn parse_item(query: &str, limits: Limits) -> Result<ItemRequest, String> {
+    if query.len() > MAX_QUERY {
+        return Err(format!("la consulta pasa de {MAX_QUERY} caracteres"));
+    }
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query).map_err(|_| "consulta mal formada".to_string())?;
+    let mut sprite = None;
+    let mut kind = ItemKind::Icon;
+    let mut scale = 1;
+    let mut format = Format::Png;
+    let mut seen = HashSet::new();
+    for (name, value) in &pairs {
+        if !seen.insert(name.as_str()) {
+            return Err(format!("parámetro repetido: «{name}»"));
+        }
+        let v = value.trim();
+        match name.as_str() {
+            "sprite" => sprite = Some(v.to_string()),
+            "tipo" => {
+                kind = match v.to_ascii_lowercase().as_str() {
+                    "icono" => ItemKind::Icon,
+                    "grande" => ItemKind::Large,
+                    _ => return Err("«tipo» debe ser icono o grande".into()),
+                }
+            }
+            "scale" => scale = number(name, v, 1, limits.max_scale)?,
+            "format" => {
+                format = match v.to_ascii_lowercase().as_str() {
+                    "png" => Format::Png,
+                    "webp" => Format::Webp,
+                    _ => return Err("«format» debe ser png o webp".into()),
+                }
+            }
+            _ => return Err(format!("parámetro desconocido: «{name}»")),
+        }
+    }
+    let sprite = sprite.ok_or("falta «sprite»: el identifiedResourceName del ítem")?;
+    let bad = sprite.is_empty()
+        || sprite.chars().count() > MAX_SPRITE
+        || sprite.contains("..")
+        || sprite
+            .chars()
+            .any(|c| matches!(c, '\\' | '/' | ':' | '\0') || c.is_control());
+    if bad {
+        return Err(format!(
+            "«sprite» inválido: hasta {MAX_SPRITE} caracteres, sin \\ / : ni .."
+        ));
+    }
+    Ok(ItemRequest {
+        sprite,
+        kind,
+        scale,
+        format,
     })
 }
 

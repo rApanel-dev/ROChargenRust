@@ -19,6 +19,8 @@ Es la evolución de la idea de **ROChargen**, escrita desde cero en Rust.
 - Las 8 direcciones y todas las poses: parado, sentado, en guardia,
   caminando, atacando…
 - Solo la cabeza, para avatares y listas.
+- Imágenes de ítems: el ícono y la imagen grande de cada ítem, sacados de tu
+  cliente (`GET /item`), con el fondo magenta transparente.
 - PNG y WebP; animaciones en APNG y GIF; escalado sin borrosidad (*pixel art*).
 - Lienzo fijo para alinear varias figuras (por ejemplo, un podio), con los pies centrados o en el punto que elijas (`canvas=290x205@145,155`).
 - Todas las clases: básicas, segundas, trascendidas, terceras, cuartas,
@@ -26,6 +28,8 @@ Es la evolución de la idea de **ROChargen**, escrita desde cero en Rust.
   Novice…) y Doram (Summoner, Spirit Handler), con sus monturas.
 - Respeta lo que tenga tu cliente: peinados, paletas de colores y accesorios
   propios, carpeta `data/` suelta y GRF.
+- Nota solo los parches: si cambias los GRF, vuelve a abrir el cliente en un
+  minuto, sin reiniciar.
 - Funciona con clientes oficiales recientes: GRF 0x200 y 0x300, tablas Lua en
   texto o compiladas y sin `DATA.INI`.
 - Rápido y liviano: un solo programa de unos 3 MB, con caché y `ETag`.
@@ -87,8 +91,18 @@ Los datos son los mismos que guarda la tabla `char` de rAthena: tu web los
 lee de la base de datos y arma la dirección. La lista completa de parámetros
 está en [docs/INSTALAR.md](docs/INSTALAR.md#parámetros-de-character).
 
+Los ítems se piden por su nombre de sprite (`identifiedResourceName` del
+itemInfo de tu cliente):
+
+```html
+<img src="/chargen/item?sprite=빨간포션&tipo=icono" alt="Red Potion">
+```
+
+Detalle en [docs/INSTALAR.md](docs/INSTALAR.md#parámetros-de-item).
+
 Con **rApanel** no hace falta nada de esto: el instalador lo configura y el
-panel arma las imágenes solo.
+panel arma las imágenes solo. Si tu rApanel tiene la sección **Archivos GRF**,
+sube los GRF ahí: ROChargenRust los usa directamente.
 
 ## Herramienta de consola
 
@@ -138,9 +152,9 @@ Con Rust 1.91 o más nuevo también sirve `cargo build --release -p rochargen-cl
 
 | Pieza | Qué es |
 |---|---|
-| `rochargen-formats` | Lee GRF, SPR, ACT, PAL, IMF y las tablas Lua del cliente (sin ejecutar código). |
+| `rochargen-formats` | Lee GRF, SPR, ACT, PAL, IMF, BMP y las tablas Lua del cliente (sin ejecutar código). |
 | `rochargen-render` | Arma el personaje con el orden de capas del juego y genera PNG, WebP, APNG y GIF. |
-| `rochargen-server` | El servicio HTTP: `GET /character` y `GET /health`. |
+| `rochargen-server` | El servicio HTTP: `GET /character`, `GET /item` y `GET /health`. |
 | `rochargen` | El programa: herramienta de consola y servicio (`rochargen servir`). |
 
 ### Pruebas

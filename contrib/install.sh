@@ -15,7 +15,9 @@
 # Fuera de ella solo quedan el servicio systemd y el acceso directo
 # /usr/local/bin/rochargen. Descarga el programa de la última versión y
 # verifica su sha256, instala el servicio y lo arranca. Si encuentra rApanel
-# en el servidor, le agrega RA_CHARGEN_URL. Se puede volver a correr para
+# en el servidor, le agrega RA_CHARGEN_URL, y si ese rApanel tiene «Archivos
+# GRF» (storage/app/grf), ROChargenRust usa esos GRF primero y cliente/ solo
+# mientras esa carpeta esté vacía. Se puede volver a correr para
 # actualizar o reparar: conserva la configuración. Una instalación anterior
 # (v0.2.x, con /etc/rochargen) se mueve sola a la carpeta nueva.
 #
@@ -116,9 +118,12 @@ Esta carpeta es tu generador de figuras de personajes. Todo está aquí:
                    (léelo en cliente/LEEME.txt)
 
 Comandos útiles:
-  sudo systemctl restart $2      aplicar cambios (cliente o configuración)
+  sudo systemctl restart $2      aplicar cambios de configuración
   systemctl status $2            ver si está funcionando
   journalctl -u $2 -n 50         ver los últimos mensajes
+
+Si cambias los GRF (un parche nuevo), no hace falta reiniciar: el servicio
+lo nota solo en un minuto (clave recargar_s de rochargen.toml).
 
 Para actualizar ROChargenRust, vuelve a correr el instalador:
   curl -fsSLO https://github.com/rApanel-dev/ROChargenRust/releases/latest/download/install.sh
@@ -134,9 +139,12 @@ This folder is your character figure generator. Everything is here:
                    (see cliente/LEEME.txt)
 
 Useful commands:
-  sudo systemctl restart $2      apply changes (client or configuration)
+  sudo systemctl restart $2      apply configuration changes
   systemctl status $2            check that it is running
   journalctl -u $2 -n 50         see the latest messages
+
+If you change the GRF files (a new patch), no restart is needed: the service
+notices it by itself within a minute (recargar_s in rochargen.toml).
 
 To update ROChargenRust, run the installer again (commands above).
 EOF
@@ -159,11 +167,16 @@ mismos que tienen tus jugadores después de aplicar tus parches):
   NO hace falta: el .exe, BGM/, System/, AI/, videos ni parches sin
   aplicar (.gpf, .thor).
 
+Si usas rApanel, mejor súbelos a su carpeta «Archivos GRF» (la muestra el
+panel en Admin → Archivos GRF): ROChargenRust la usa primero y esta carpeta
+solo mientras aquella esté vacía.
+
 Cómo subirlos: desde Windows con WinSCP o FileZilla (SFTP); desde Linux con
 scp o rsync. Después:
 
   sudo chmod -R a+rX $2/cliente
-  sudo systemctl restart $1
+
+No hace falta reiniciar: el servicio nota los GRF nuevos en un minuto.
 
 ROChargenRust solo LEE estos archivos. Nunca los modifica ni los publica.
 
@@ -180,8 +193,13 @@ your players have after applying your patches):
   NOT needed: the .exe, BGM/, System/, AI/, videos or unapplied patches
   (.gpf, .thor).
 
+If you use rApanel, better upload them to its «GRF files» folder (shown in
+the panel at Admin → GRF files): ROChargenRust uses it first, and this folder
+only while that one is empty.
+
 How to upload: from Windows with WinSCP or FileZilla (SFTP); from Linux with
-scp or rsync. Then run the two commands above (chmod and restart).
+scp or rsync. Then run the chmod command above. No restart is needed: the
+service notices new GRF files within a minute.
 
 ROChargenRust only READS these files. It never changes or publishes them.
 EOF
@@ -269,6 +287,32 @@ fi
 # Un cliente: DATA.INI, o al menos data.grf (los clientes oficiales no traen DATA.INI).
 tiene_data_ini() { [ -n "$(find -L "$1" -maxdepth 1 \( -iname data.ini -o -iname data.grf \) -type f 2>/dev/null | head -1)" ]; }
 
+# «Archivos GRF» de rApanel (storage/app/grf, desde rApanel con esa sección):
+# si existe, va primera en la lista de carpetas del cliente.
+RAPANEL_GRF=""
+if [ "$SIN_RAPANEL" = 0 ]; then
+    if [ -n "$RAPANEL" ]; then
+        [ -d "${RAPANEL%/}/storage/app/grf" ] && RAPANEL_GRF="${RAPANEL%/}/storage/app/grf"
+    elif [ -z "$NOMBRE" ]; then
+        GRF_ENCONTRADAS=()
+        for d in /var/www/*/; do
+            [ -f "$d/artisan" ] && grep -q '^RA_SERVER_NAME=' "$d/.env" 2>/dev/null \
+                && [ -d "${d}storage/app/grf" ] && GRF_ENCONTRADAS+=("${d}storage/app/grf")
+        done
+        if [ "${#GRF_ENCONTRADAS[@]}" = 1 ]; then
+            RAPANEL_GRF="${GRF_ENCONTRADAS[0]}"
+        elif [ "${#GRF_ENCONTRADAS[@]}" -gt 1 ]; then
+            aviso "$(t 'Hay varios rApanel con «Archivos GRF»: indica cuál con --rapanel RUTA.' 'Several rApanel installs have «GRF files»: choose one with --rapanel PATH.')"
+        fi
+    fi
+fi
+con_cliente_rapanel() { [ -n "$RAPANEL_GRF" ] && tiene_data_ini "$RAPANEL_GRF"; }
+if [ -n "$RAPANEL_GRF" ]; then
+    CLIENTE_TOML="cliente = [\"$RAPANEL_GRF\", \"cliente\"]"
+else
+    CLIENTE_TOML='cliente = "cliente"'
+fi
+
 paso "$(t "Carpeta $DIR" "Folder $DIR")"
 install -d -m 755 "$DIR"
 EXISTE_CONF=0
@@ -282,6 +326,10 @@ if [ -n "$CLIENTE_ORIGEN" ]; then
     elif [ "$(realpath "$CLIENTE")" != "$(realpath "$CLIENTE_ORIGEN")" ]; then
         falla "$(t "$CLIENTE ya es una carpeta con archivos: muévela o bórrala antes de usar --cliente." "$CLIENTE is already a folder with files: move or delete it before using --cliente.")"
     fi
+elif ! tiene_data_ini "$CLIENTE" && con_cliente_rapanel; then
+    # Sin cliente propio, pero rApanel tiene los GRF: basta con esos.
+    install -d -m 755 "$CLIENTE"
+    [ -f "$CLIENTE/LEEME.txt" ] || { leeme_cliente "$SERVICIO" "$DIR" > "$CLIENTE/LEEME.txt"; chmod 644 "$CLIENTE/LEEME.txt"; }
 elif ! tiene_data_ini "$CLIENTE"; then
     # Sin cliente propio: ¿hay uno en el servidor (roBrowser primero)?
     mapfile -t CANDIDATOS < <(find /var/www /srv /opt /home -maxdepth 6 \( -iname data.ini -o -iname data.grf \) -type f \
@@ -307,15 +355,27 @@ elif ! tiene_data_ini "$CLIENTE"; then
         leeme_carpeta "$DIR" "$SERVICIO" > "$DIR/LEEME.txt"
         chmod 644 "$DIR/LEEME.txt"
         aviso "$(t 'Falta tu cliente del juego.' 'Your game client is missing.')"
+        OPCION_RAPANEL=()
+        [ -z "$RAPANEL_GRF" ] || OPCION_RAPANEL=(
+            "    $RAPANEL_GRF   ($(t 'Archivos GRF de rApanel, recomendado' "rApanel's GRF files, recommended"))"
+            "$(t 'o a:' 'or to:')")
         printf '  %s\n' \
             "$(t 'Sube los datos actualizados de tu cliente (como los tienen tus jugadores) a:' "Upload your client's up-to-date data (as your players have it) to:")" \
+            "${OPCION_RAPANEL[@]}" \
             "    $CLIENTE" \
             "$(t 'Basta con los .grf, el DATA.INI si tu cliente lo tiene y la carpeta data/ si la usas.' 'The .grf files, the DATA.INI if your client has one and the data/ folder (if you use it) are enough.')" \
             "$(t "Detalle en $CLIENTE/LEEME.txt. Después vuelve a correr: sudo bash install.sh" "Details in $CLIENTE/LEEME.txt. Then run again: sudo bash install.sh")$( [ -z "$NOMBRE" ] || printf ' --nombre %s' "$NOMBRE")"
         falla "$(t "Falta el cliente en $CLIENTE (la carpeta ya está creada)." "The client is missing in $CLIENTE (the folder is ready).")"
     fi
 fi
-tiene_data_ini "$CLIENTE" || falla "$(t "$CLIENTE no tiene DATA.INI ni data.grf." "$CLIENTE has no DATA.INI or data.grf.")"
+tiene_data_ini "$CLIENTE" || con_cliente_rapanel || falla "$(t "$CLIENTE no tiene DATA.INI ni data.grf." "$CLIENTE has no DATA.INI or data.grf.")"
+if [ -n "$RAPANEL_GRF" ]; then
+    if con_cliente_rapanel; then
+        ok "$(t "Se usan los Archivos GRF de rApanel: $RAPANEL_GRF" "rApanel's GRF files are used: $RAPANEL_GRF")"
+    else
+        ok "$(t "Archivos GRF de rApanel vacíos ($RAPANEL_GRF): se usa cliente/ hasta que subas los GRF ahí" "rApanel's GRF files are empty ($RAPANEL_GRF): cliente/ is used until you upload the GRF files there")"
+    fi
+fi
 if [ -L "$CLIENTE" ]; then
     ok "$(t "cliente/ → $(readlink "$CLIENTE") (enlace)" "cliente/ → $(readlink "$CLIENTE") (link)")"
 else
@@ -325,9 +385,9 @@ fi
 NO_LEGIBLES=0
 while IFS= read -r f; do
     runuser -u nobody -- test -r "$f" 2>/dev/null || { aviso "$(t "Sin permiso de lectura para todos: $f" "Not world-readable: $f")"; NO_LEGIBLES=1; }
-done < <(find -L "$CLIENTE" -maxdepth 1 \( -iname '*.grf' -o -iname data.ini \) -type f)
+done < <(find -L "$CLIENTE" ${RAPANEL_GRF:+"$RAPANEL_GRF"} -maxdepth 1 \( -iname '*.grf' -o -iname data.ini \) -type f 2>/dev/null)
 [ "$NO_LEGIBLES" = 0 ] && ok "$(t 'GRF (y DATA.INI) legibles' 'GRFs (and DATA.INI) readable')" \
-    || aviso "$(t "Corrige los permisos con: sudo chmod -R a+rX $CLIENTE/" "Fix the permissions with: sudo chmod -R a+rX $CLIENTE/")"
+    || aviso "$(t "Corrige los permisos con: sudo chmod -R a+rX" "Fix the permissions with: sudo chmod -R a+rX") $CLIENTE/ $RAPANEL_GRF"
 
 # ── 5. Puerto ────────────────────────────────────────────────────────────────
 puerto_usado_en_conf() { grep -qs "127.0.0.1:$1\"" /srv/rochargen*/rochargen.toml; }
@@ -359,10 +419,10 @@ install -m 755 "$TMP/rochargen-linux-x86_64" "$BIN"
 ok "$BIN"
 if [ "$EXISTE_CONF" = 1 ]; then
     # Se conserva el archivo; solo se ajustan el cliente y el puerto.
-    sed -i -e 's|^cliente *=.*|cliente = "cliente"|' -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" "$CONF"
+    sed -i -e "s|^cliente *=.*|$CLIENTE_TOML|" -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" "$CONF"
     ok "$CONF ($(t 'conservado' 'kept'))"
 else
-    sed -e 's|^cliente *=.*|cliente = "cliente"|' -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" \
+    sed -e "s|^cliente *=.*|$CLIENTE_TOML|" -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" \
         "$TMP/rochargen.toml" > "$CONF"
     chmod 644 "$CONF"
     ok "$CONF"
@@ -408,6 +468,8 @@ if [ -z "$SALUD" ]; then
     falla "$(t "El servicio no responde. Revisa: journalctl -u $SERVICIO" "The service is not responding. Check: journalctl -u $SERVICIO")"
 fi
 ok "$URL/health"
+EN_USO="$(printf '%s' "$SALUD" | grep -o '"carpeta":"[^"]*"' | head -1 | cut -d'"' -f4)"
+[ -z "$EN_USO" ] || ok "$(t "Cliente en uso: $EN_USO" "Client in use: $EN_USO")"
 AVISOS="$(printf '%s' "$SALUD" | sed -n 's/.*"avisos":\[\([^]]*\)\].*/\1/p')"
 if [ -n "$AVISOS" ]; then
     aviso "$(t 'Tablas del cliente que no se pudieron leer (esa parte no se dibuja):' 'Client tables that could not be read (that part is not drawn):')"
@@ -467,11 +529,14 @@ if [ "$SIN_RAPANEL" = 0 ]; then
 fi
 
 paso "$(t 'Listo' 'Done')"
+NOTA_RAPANEL=()
+[ -z "$RAPANEL_GRF" ] || NOTA_RAPANEL=("$(t 'Primero se usan los Archivos GRF de rApanel:' "rApanel's GRF files are used first:") $RAPANEL_GRF" "")
 printf '  %s\n' "$NUEVA" "" \
     "$DIR/" \
     "├── LEEME.txt" \
     "├── rochargen" \
     "├── rochargen.toml" \
     "└── cliente/$( [ -L "$CLIENTE" ] && printf ' → %s' "$(readlink "$CLIENTE")")" "" \
+    "${NOTA_RAPANEL[@]}" \
     "$(t 'Servicio:' 'Service:') systemctl status $SERVICIO · journalctl -u $SERVICIO" \
     "$(t 'Prueba:' 'Test:') curl -o prueba.png \"$URL/character?job=4008&hair=5&canvas=podium\""
