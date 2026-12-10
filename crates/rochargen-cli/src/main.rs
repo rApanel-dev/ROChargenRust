@@ -232,9 +232,14 @@ fn run(cli: Cli) -> Res<()> {
             );
             for (i, (name, grf)) in c.grfs().iter().enumerate() {
                 println!(
-                    "  {i}. {name}: versión 0x{:x}, {} archivos",
+                    "  {i}. {name}: versión 0x{:x}, {} archivos{}",
                     grf.version(),
-                    grf.entries().len()
+                    grf.entries().len(),
+                    if c.is_encrypted(i) {
+                        " · CIFRADO con una clave propia: se omite (sube la copia descifrada)"
+                    } else {
+                        ""
+                    }
                 );
             }
         }
@@ -246,6 +251,9 @@ fn run(cli: Cli) -> Res<()> {
             let cifrados = g.entries().iter().filter(|e| e.is_encrypted()).count();
             println!("{}: versión 0x{:x}", grf.display(), g.version());
             println!("  archivos: {} ({cifrados} cifrados)", g.entries().len());
+            if g.find(rochargen_formats::vfs::ENCRYPTION_MARK).is_some() {
+                println!("  CIFRADO con una clave propia (GRF Editor u otro): el contenido no se puede leer");
+            }
             if g.skipped() > 0 {
                 println!(
                     "  entradas descartadas por posición inválida: {}",

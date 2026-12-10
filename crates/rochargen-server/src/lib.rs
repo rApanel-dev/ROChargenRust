@@ -53,6 +53,8 @@ pub struct GrfInfo {
     pub bytes: u64,
     pub version: u32,
     pub files: usize,
+    /// Cifrado con una clave propia (GRF Editor u otro): se omite al leer.
+    pub encrypted: bool,
 }
 
 /// Una carpeta de la lista que no se usó, y por qué.
@@ -75,6 +77,19 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// Avisos del cliente: tablas que no se pudieron leer y GRF cifrados con
+    /// una clave propia (se omiten).
+    pub fn warnings(&self) -> Vec<String> {
+        let mut avisos = self.chargen.warnings().to_vec();
+        for g in self.grfs.iter().filter(|g| g.encrypted) {
+            avisos.push(format!(
+                "{} está cifrado con una clave propia (GRF Editor u otro programa): no se puede leer y se omite; sube la copia descifrada",
+                g.name
+            ));
+        }
+        avisos
+    }
+
     /// Abre la primera carpeta de la lista que tenga un cliente.
     pub fn open(dirs: &[PathBuf], part_cache: usize) -> Result<Self, String> {
         let disk = disk_signature(dirs);
@@ -100,11 +115,13 @@ impl Loaded {
             let grfs: Vec<GrfInfo> = client
                 .grfs()
                 .iter()
-                .map(|(name, grf)| GrfInfo {
+                .enumerate()
+                .map(|(i, (name, grf))| GrfInfo {
                     name: name.clone(),
                     bytes: file_meta(dir, name).map_or(0, |m| m.len()),
                     version: grf.version(),
                     files: grf.entries().len(),
+                    encrypted: client.is_encrypted(i),
                 })
                 .collect();
             let loose = client.has_loose_data();
@@ -194,9 +211,9 @@ impl AppState {
         }
     }
 
-    /// Avisos de tablas del cliente que no se pudieron leer.
+    /// Avisos del cliente en uso (ver [`Loaded::warnings`]).
     pub fn warnings(&self) -> Vec<String> {
-        self.current().chargen.warnings().to_vec()
+        self.current().warnings()
     }
 
     pub fn grfs(&self) -> Vec<String> {
@@ -254,7 +271,7 @@ impl AppState {
                         format!(" · antes: {before}")
                     }
                 );
-                for aviso in new.chargen.warnings() {
+                for aviso in new.warnings() {
                     println!("aviso: {aviso}");
                 }
                 Some(true)
@@ -376,7 +393,7 @@ async fn health(State(st): State<Arc<AppState>>) -> Response {
         .lock()
         .map(|w| (w.last_reload, w.last_error.clone()))
         .unwrap_or((None, None));
-    let mut avisos: Vec<String> = cur.chargen.warnings().to_vec();
+    let mut avisos: Vec<String> = cur.warnings();
     if let Some(e) = &last_error {
         avisos.push(format!(
             "no se pudo recargar el cliente (sigue el anterior): {e}"
@@ -401,6 +418,7 @@ async fn health(State(st): State<Arc<AppState>>) -> Response {
                 "bytes": g.bytes,
                 "version": format!("0x{:x}", g.version),
                 "archivos": g.files,
+                "cifrado": g.encrypted,
             })).collect::<Vec<_>>(),
             "data_suelta": cur.loose,
         },

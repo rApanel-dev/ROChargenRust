@@ -22,7 +22,15 @@ pub struct Client {
     loose: HashMap<String, PathBuf>,
     has_loose: bool,
     grfs: Vec<(String, Grf)>,
+    /// Paralelo a `grfs`: ¿está cifrado con una clave propia? (ver [`ENCRYPTION_MARK`]).
+    encrypted: Vec<bool>,
 }
+
+/// Archivo que agrega GRF Editor al cifrar un GRF con una clave propia. Ese
+/// cifrado no es el DES del cliente de Gravity: la lista de archivos se lee,
+/// pero el contenido no se puede descomprimir. Un GRF con esta marca se omite
+/// al leer (no tapa a los de menor prioridad) y se informa como cifrado.
+pub const ENCRYPTION_MARK: &str = "__encryption.info";
 
 /// Máximo de archivos sueltos que se indexan.
 const MAX_LOOSE_FILES: usize = 1_000_000;
@@ -162,7 +170,15 @@ impl Client {
             grfs.push((name, Grf::open(&path)?));
         }
 
-        Ok(Self::from_grfs(grfs, Some(dir.to_path_buf())))
+        let client = Self::from_grfs(grfs, Some(dir.to_path_buf()));
+        if !client.has_loose && !client.grfs.is_empty() && client.encrypted.iter().all(|&e| e) {
+            return Err(Error::NotFound(format!(
+                "{}: todos los GRF están cifrados con una clave propia ({}): sube las copias descifradas",
+                dir.display(),
+                client.encrypted_grfs().join(", ")
+            )));
+        }
+        Ok(client)
     }
 
     /// Arma un cliente con GRF ya abiertos (por prioridad) y, opcionalmente,
@@ -176,11 +192,40 @@ impl Client {
             Some(root) if has_loose => index_loose(root),
             _ => HashMap::new(),
         };
+        let encrypted = grfs
+            .iter()
+            .map(|(_, g)| g.find(ENCRYPTION_MARK).is_some())
+            .collect();
         Self {
             loose,
             has_loose,
             grfs,
+            encrypted,
         }
+    }
+
+    /// ¿El GRF número `i` (en orden de prioridad) está cifrado con una clave propia?
+    pub fn is_encrypted(&self, i: usize) -> bool {
+        self.encrypted.get(i).copied().unwrap_or(false)
+    }
+
+    /// Nombres de los GRF cifrados con una clave propia, que se omiten al leer.
+    pub fn encrypted_grfs(&self) -> Vec<&str> {
+        self.grfs
+            .iter()
+            .zip(&self.encrypted)
+            .filter(|(_, &e)| e)
+            .map(|((n, _), _)| n.as_str())
+            .collect()
+    }
+
+    /// Los GRF que se pueden leer, en orden de prioridad.
+    fn readable(&self) -> impl Iterator<Item = &Grf> {
+        self.grfs
+            .iter()
+            .zip(&self.encrypted)
+            .filter(|(_, &e)| !e)
+            .map(|((_, g), _)| g)
     }
 
     /// Cantidad de archivos sueltos indexados en `data/`.
@@ -206,7 +251,7 @@ impl Client {
             return Ok(fs::read(file)?);
         }
 
-        for (_, grf) in &self.grfs {
+        for grf in self.readable() {
             if let Some(entry) = grf.find(&norm) {
                 return grf.read_entry(entry);
             }
@@ -222,7 +267,7 @@ impl Client {
         if self.loose.contains_key(&norm) {
             return true;
         }
-        self.grfs.iter().any(|(_, g)| g.find(&norm).is_some())
+        self.readable().any(|g| g.find(&norm).is_some())
     }
 }
 
@@ -278,6 +323,55 @@ mod tests {
         assert_eq!(cliente.read("data\\b.txt").unwrap(), b"solo abajo");
         assert!(cliente.exists("DATA/B.TXT"));
         assert!(!cliente.exists("data\\c.txt"));
+    }
+
+    #[test]
+    fn un_grf_cifrado_con_clave_propia_se_omite() {
+        // Como GRF Editor: la tabla se lee, el contenido no (aquí, basura).
+        let cifrado = Grf::from_source(Box::new(Cursor::new(build_grf(&[
+            ("data\\a.txt", b"ilegible", 0),
+            (ENCRYPTION_MARK, b"\x01\x02\x03\x04", 0),
+        ]))))
+        .unwrap();
+        let normal = Grf::from_source(Box::new(Cursor::new(build_grf(&[(
+            "data\\a.txt",
+            b"original",
+            0,
+        )]))))
+        .unwrap();
+        let cliente = Client::from_grfs(
+            vec![("parche.grf".into(), cifrado), ("data.grf".into(), normal)],
+            None,
+        );
+        assert!(cliente.is_encrypted(0));
+        assert!(!cliente.is_encrypted(1));
+        assert_eq!(cliente.encrypted_grfs(), ["parche.grf"]);
+        assert_eq!(cliente.grfs().len(), 2, "se sigue informando");
+        assert_eq!(
+            cliente.read("data\\a.txt").unwrap(),
+            b"original",
+            "no tapa al de abajo"
+        );
+        assert!(!cliente.exists(ENCRYPTION_MARK));
+    }
+
+    #[test]
+    fn solo_grf_cifrados_da_un_error_claro() {
+        let dir =
+            std::env::temp_dir().join(format!("rochargen-vfs-cifrado-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("data.grf"),
+            build_grf(&[("data\\a.txt", b"x", 0), (ENCRYPTION_MARK, b"x", 0)]),
+        )
+        .unwrap();
+        let err = Client::open(&dir).err().expect("debió fallar").to_string();
+        assert!(
+            err.contains("cifrados") && err.contains("data.grf"),
+            "{err}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
