@@ -48,6 +48,13 @@ pub const FLAG_DES: u8 = 0x04;
 /// Tamaño máximo aceptado para la tabla o para un archivo (protege la memoria).
 const MAX_SIZE: u32 = 256 * 1024 * 1024;
 
+/// Archivos que se leen para saber si el contenido está cifrado.
+pub const SAMPLE_ENTRIES: usize = 32;
+/// Con menos archivos que estos no se hace la prueba (no hay muestra útil).
+const SAMPLE_MIN_ENTRIES: usize = 4;
+/// Tamaño máximo de cada archivo de la muestra (para abrir rápido).
+pub const SAMPLE_MAX_SIZE: u32 = 4 * 1024 * 1024;
+
 /// Cualquier origen de bytes con posición: un archivo o un búfer en memoria.
 pub trait Source: Read + Seek + Send {}
 impl<T: Read + Seek + Send> Source for T {}
@@ -173,6 +180,28 @@ impl Grf {
 
     pub fn find(&self, path: &str) -> Option<&Entry> {
         self.index.get(&normalize(path)).map(|&i| &self.entries[i])
+    }
+
+    /// ¿El contenido está cifrado con un método que no es el de Gravity? Lee
+    /// una muestra de hasta [`SAMPLE_ENTRIES`] archivos repartidos por todo el
+    /// GRF (de hasta [`SAMPLE_MAX_SIZE`]): si la mayoría no se descomprime, el
+    /// GRF no se puede usar aunque su lista de archivos se lea bien. Así se
+    /// detectan cifrados que no dejan marca (patchers, protecciones).
+    pub fn content_unreadable(&self) -> bool {
+        let candidates: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| e.size > 0 && e.aligned_size <= SAMPLE_MAX_SIZE)
+            .collect();
+        if candidates.len() < SAMPLE_MIN_ENTRIES {
+            return false;
+        }
+        let n = candidates.len().min(SAMPLE_ENTRIES);
+        let failed = (0..n)
+            .map(|i| candidates[i * candidates.len() / n])
+            .filter(|e| self.read_entry(e).is_err())
+            .count();
+        failed * 2 > n
     }
 
     /// Lee y descomprime un archivo por su ruta.

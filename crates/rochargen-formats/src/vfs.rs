@@ -22,7 +22,8 @@ pub struct Client {
     loose: HashMap<String, PathBuf>,
     has_loose: bool,
     grfs: Vec<(String, Grf)>,
-    /// Paralelo a `grfs`: ¿está cifrado con una clave propia? (ver [`ENCRYPTION_MARK`]).
+    /// Paralelo a `grfs`: ¿está cifrado con una clave propia? (ver
+    /// [`ENCRYPTION_MARK`] y [`Grf::content_unreadable`]).
     encrypted: Vec<bool>,
 }
 
@@ -30,6 +31,8 @@ pub struct Client {
 /// cifrado no es el DES del cliente de Gravity: la lista de archivos se lee,
 /// pero el contenido no se puede descomprimir. Un GRF con esta marca se omite
 /// al leer (no tapa a los de menor prioridad) y se informa como cifrado.
+/// Otros programas cifran sin dejar marca: esos se detectan por el contenido
+/// ([`Grf::content_unreadable`]) y se tratan igual.
 pub const ENCRYPTION_MARK: &str = "__encryption.info";
 
 /// Máximo de archivos sueltos que se indexan.
@@ -194,7 +197,7 @@ impl Client {
         };
         let encrypted = grfs
             .iter()
-            .map(|(_, g)| g.find(ENCRYPTION_MARK).is_some())
+            .map(|(_, g)| g.find(ENCRYPTION_MARK).is_some() || g.content_unreadable())
             .collect();
         Self {
             loose,
@@ -353,6 +356,57 @@ mod tests {
             "no tapa al de abajo"
         );
         assert!(!cliente.exists(ENCRYPTION_MARK));
+    }
+
+    #[test]
+    fn un_grf_cifrado_sin_marca_se_detecta_por_el_contenido() {
+        // Cifrado de otro programa: sin `__encryption.info` y con el
+        // contenido revuelto (no se descomprime nada).
+        let archivos: Vec<(String, Vec<u8>)> = (0..10)
+            .map(|i| {
+                (
+                    format!("data\\f{i}.txt"),
+                    format!("contenido {i}").into_bytes(),
+                )
+            })
+            .collect();
+        let lista: Vec<(&str, &[u8], u8)> = archivos
+            .iter()
+            .map(|(n, c)| (n.as_str(), c.as_slice(), 0))
+            .collect();
+        let mut bytes = build_grf(&lista);
+        let tabla = u32::from_le_bytes(bytes[30..34].try_into().unwrap()) as usize;
+        for b in &mut bytes[46..46 + tabla] {
+            *b ^= 0x5a;
+        }
+        let revuelto = Grf::from_source(Box::new(Cursor::new(bytes))).unwrap();
+        assert!(revuelto.content_unreadable());
+
+        let sano = Grf::from_source(Box::new(Cursor::new(build_grf(&lista)))).unwrap();
+        assert!(!sano.content_unreadable());
+
+        let cliente = Client::from_grfs(
+            vec![("rohdata.grf".into(), revuelto), ("data.grf".into(), sano)],
+            None,
+        );
+        assert_eq!(cliente.encrypted_grfs(), ["rohdata.grf"]);
+        assert_eq!(cliente.read("data\\f3.txt").unwrap(), b"contenido 3");
+    }
+
+    #[test]
+    fn pocos_archivos_malos_no_marcan_el_grf() {
+        let archivos: Vec<(String, Vec<u8>)> = (0..10)
+            .map(|i| (format!("data\\f{i}.txt"), vec![b'a' + i as u8; 64]))
+            .collect();
+        let lista: Vec<(&str, &[u8], u8)> = archivos
+            .iter()
+            .map(|(n, c)| (n.as_str(), c.as_slice(), 0))
+            .collect();
+        let mut bytes = build_grf(&lista);
+        bytes[46] ^= 0xff; // solo el primero queda ilegible
+        let grf = Grf::from_source(Box::new(Cursor::new(bytes))).unwrap();
+        assert!(grf.read("data\\f0.txt").is_err());
+        assert!(!grf.content_unreadable());
     }
 
     #[test]
