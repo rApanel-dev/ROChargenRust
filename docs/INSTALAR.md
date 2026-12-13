@@ -322,7 +322,8 @@ un peinado que no existe); `503` si el servicio está ocupado.
 
 La imagen de un ítem, tal como está en el cliente (sin recortes ni cambios de
 tamaño: los íconos oficiales miden 24×24 y las imágenes grandes 75×100). El
-magenta del fondo queda transparente.
+magenta del fondo queda transparente. El PNG sale con paleta (como el BMP del
+cliente), sin pérdida y bastante más liviano que uno RGBA.
 
 | Parámetro | Valores | Qué es |
 |---|---|---|

@@ -54,8 +54,14 @@ fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
 
-/// PNG RGBA de 8 bits.
+/// PNG sin pérdida. Con 256 colores o menos (los íconos e ilustraciones de los
+/// ítems salen de BMP con paleta) se guarda con paleta, que pesa menos de la
+/// mitad; si no, RGBA de 8 bits. En los dos casos se decodifica a los mismos
+/// píxeles.
 pub fn encode_png(img: &Image) -> io::Result<Vec<u8>> {
+    if let Some(png) = encode_png_paleta(img)? {
+        return Ok(png);
+    }
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, img.width, img.height);
     enc.set_color(png::ColorType::Rgba);
@@ -64,6 +70,91 @@ pub fn encode_png(img: &Image) -> io::Result<Vec<u8>> {
     w.write_image_data(&img.pixels).map_err(other)?;
     w.finish().map_err(other)?;
     Ok(out)
+}
+
+/// PNG con paleta (PLTE + tRNS), o `None` si la imagen tiene más de 256
+/// colores. Los colores no opacos van primero, para que tRNS sea corto, y la
+/// profundidad (1, 2, 4 u 8 bits) es la menor que alcanza.
+fn encode_png_paleta(img: &Image) -> io::Result<Option<Vec<u8>>> {
+    let mut colores: Vec<[u8; 4]> = Vec::new();
+    let mut indice = std::collections::HashMap::new();
+    for p in img.pixels.chunks_exact(4) {
+        let c = [p[0], p[1], p[2], p[3]];
+        if let std::collections::hash_map::Entry::Vacant(e) = indice.entry(c) {
+            if colores.len() == 256 {
+                return Ok(None);
+            }
+            e.insert(0u8);
+            colores.push(c);
+        }
+    }
+    colores.sort_by_key(|c| (c[3] == 255, *c));
+    for (i, c) in colores.iter().enumerate() {
+        indice.insert(*c, i as u8);
+    }
+    let bits: u8 = match colores.len() {
+        0..=2 => 1,
+        3..=4 => 2,
+        5..=16 => 4,
+        _ => 8,
+    };
+    let (ancho, alto) = (img.width as usize, img.height as usize);
+    let fila = (ancho * usize::from(bits)).div_ceil(8);
+    let mut datos = vec![0u8; fila * alto];
+    for y in 0..alto {
+        for x in 0..ancho {
+            let o = (y * ancho + x) * 4;
+            let c = [
+                img.pixels[o],
+                img.pixels[o + 1],
+                img.pixels[o + 2],
+                img.pixels[o + 3],
+            ];
+            let i = indice[&c];
+            let bit = x * usize::from(bits);
+            let desplazamiento = 8 - usize::from(bits) - bit % 8;
+            datos[y * fila + bit / 8] |= i << desplazamiento;
+        }
+    }
+    let paleta: Vec<u8> = colores.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
+    let trns: Vec<u8> = colores
+        .iter()
+        .take_while(|c| c[3] < 255)
+        .map(|c| c[3])
+        .collect();
+
+    let profundidad = match bits {
+        1 => png::BitDepth::One,
+        2 => png::BitDepth::Two,
+        4 => png::BitDepth::Four,
+        _ => png::BitDepth::Eight,
+    };
+    // Sin filtro suele ganar con paleta, pero no siempre (las ilustraciones
+    // grandes a veces comprimen mejor con filtro): se prueban los dos.
+    let mut mejor: Option<Vec<u8>> = None;
+    for adaptativo in [false, true] {
+        let mut out = Vec::new();
+        let mut enc = png::Encoder::new(&mut out, img.width, img.height);
+        enc.set_color(png::ColorType::Indexed);
+        enc.set_depth(profundidad);
+        enc.set_palette(paleta.clone());
+        if !trns.is_empty() {
+            enc.set_trns(trns.clone());
+        }
+        enc.set_compression(png::Compression::Best);
+        if adaptativo {
+            enc.set_adaptive_filter(png::AdaptiveFilterType::Adaptive);
+        } else {
+            enc.set_filter(png::FilterType::NoFilter);
+        }
+        let mut w = enc.write_header().map_err(other)?;
+        w.write_image_data(&datos).map_err(other)?;
+        w.finish().map_err(other)?;
+        if mejor.as_ref().is_none_or(|m| out.len() < m.len()) {
+            mejor = Some(out);
+        }
+    }
+    Ok(mejor)
 }
 
 /// WebP sin pérdida.
@@ -181,12 +272,7 @@ mod tests {
         let i = img(3, 2, [10, 20, 30, 128]);
         let png = encode_png(&i).unwrap();
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
-        let mut dec = png::Decoder::new(std::io::Cursor::new(&png))
-            .read_info()
-            .unwrap();
-        let mut buf = vec![0; dec.output_buffer_size()];
-        dec.next_frame(&mut buf).unwrap();
-        assert_eq!(buf, i.pixels);
+        assert_eq!(png_a_rgba(&png).1, i.pixels);
 
         let webp = encode_webp(&i).unwrap();
         assert_eq!(&webp[..4], b"RIFF");
@@ -195,6 +281,63 @@ mod tests {
         let mut buf = vec![0; d.output_buffer_size().unwrap()];
         d.read_image(&mut buf).unwrap();
         assert_eq!(buf, i.pixels, "WebP sin pérdida");
+    }
+
+    /// Decodifica un PNG a RGBA de 8 bits (expande paleta, tRNS y bits).
+    fn png_a_rgba(data: &[u8]) -> (png::ColorType, Vec<u8>) {
+        let mut d = png::Decoder::new(std::io::Cursor::new(data));
+        d.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+        let mut r = d.read_info().unwrap();
+        let tipo = r.info().color_type;
+        let mut buf = vec![0; r.output_buffer_size()];
+        let f = r.next_frame(&mut buf).unwrap();
+        buf.truncate(f.buffer_size());
+        (tipo, buf)
+    }
+
+    #[test]
+    fn png_con_paleta_si_alcanza_y_sin_perdida() {
+        // Pocos colores, con transparencia total y parcial, y un ancho que no
+        // llena el último byte de la fila.
+        let mut i = img(7, 3, [0, 0, 0, 0]);
+        for (n, p) in i.pixels.chunks_exact_mut(4).enumerate() {
+            p.copy_from_slice(
+                &[
+                    [0, 0, 0, 0],
+                    [255, 0, 0, 255],
+                    [0, 255, 0, 128],
+                    [9, 9, 9, 255],
+                    [1, 2, 3, 255],
+                ][n % 5],
+            );
+        }
+        let data = encode_png(&i).unwrap();
+        let (tipo, pix) = png_a_rgba(&data);
+        assert_eq!(tipo, png::ColorType::Indexed);
+        assert_eq!(pix, i.pixels);
+
+        // Con 2, 3, 17 y 256 colores también (profundidades 1, 2, 8 y 8).
+        for n in [2usize, 3, 17, 256] {
+            let mut i = img(16, 16, [0, 0, 0, 255]);
+            for (k, p) in i.pixels.chunks_exact_mut(4).enumerate() {
+                let c = (k % n) as u8;
+                p.copy_from_slice(&[c, 255 - c, c / 2, 255]);
+            }
+            let data = encode_png(&i).unwrap();
+            let (tipo, pix) = png_a_rgba(&data);
+            assert_eq!(tipo, png::ColorType::Indexed, "{n} colores");
+            assert_eq!(pix, i.pixels, "{n} colores");
+        }
+
+        // Más de 256 colores: RGBA.
+        let mut i = img(20, 20, [0, 0, 0, 255]);
+        for (k, p) in i.pixels.chunks_exact_mut(4).enumerate() {
+            p.copy_from_slice(&[(k % 256) as u8, (k / 256) as u8, 0, 255]);
+        }
+        let data = encode_png(&i).unwrap();
+        let (tipo, pix) = png_a_rgba(&data);
+        assert_eq!(tipo, png::ColorType::Rgba);
+        assert_eq!(pix, i.pixels);
     }
 
     fn anim() -> Animation {
