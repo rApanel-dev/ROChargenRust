@@ -84,8 +84,8 @@ fn carpeta() -> PathBuf {
     dir
 }
 
-/// Carpeta temporal con un cliente mínimo: Novice con la cabeza 1 y la
-/// imagen de un ítem.
+/// Carpeta temporal con un cliente mínimo: Novice con la cabeza 1, la
+/// imagen de un ítem y el Poring.
 fn cliente() -> PathBuf {
     let dir = carpeta();
     llenar(&dir);
@@ -111,6 +111,24 @@ fn llenar(dir: &std::path::Path) {
     std::fs::write(items.join("que_caramel.bmp"), bmp()).unwrap();
     std::fs::write(grandes.join("빨간포션.bmp"), bmp()).unwrap();
     std::fs::write(items.join("roto.bmp"), b"BMroto").unwrap();
+    let tablas = dir.join("data/luafiles514/lua files/datainfo");
+    let monstruos = dir.join("data/sprite/몬스터");
+    std::fs::create_dir_all(&tablas).unwrap();
+    std::fs::create_dir_all(&monstruos).unwrap();
+    std::fs::write(
+        tablas.join("npcidentity.lub"),
+        "jobtbl = { JT_PORING = 1002, JT_ROTO = 1003 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tablas.join("jobname.lub"),
+        "JobNameTable = { [jobtbl.JT_PORING] = \"PORING\", [jobtbl.JT_ROTO] = \"roto\" }\n",
+    )
+    .unwrap();
+    std::fs::write(monstruos.join("poring.spr"), spr([255, 0, 255])).unwrap();
+    std::fs::write(monstruos.join("poring.act"), act((0, 0))).unwrap();
+    std::fs::write(monstruos.join("roto.spr"), b"SProto").unwrap();
+    std::fs::write(monstruos.join("roto.act"), act((0, 0))).unwrap();
 }
 
 fn estado() -> Arc<AppState> {
@@ -321,6 +339,53 @@ async fn item_errores_y_rutas_maliciosas() {
     let largo = "a".repeat(params::MAX_SPRITE + 1);
     let (s, _, _) = pedir(&st, &format!("/item?sprite={largo}"), None).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn mob_gif_animado_de_pie() {
+    let st = estado();
+    let (s, h, b) = pedir(&st, "/mob?id=1002", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h[header::CONTENT_TYPE], "image/gif");
+    assert!(b.starts_with(b"GIF89a"));
+    let etag = h[header::ETAG].to_str().unwrap().to_string();
+
+    let (s, _, _) = pedir(&st, "/mob?id=1002", Some(&etag)).await;
+    assert_eq!(s, StatusCode::NOT_MODIFIED);
+
+    let (s, h, _) = pedir(&st, "/mob?id=1002&direccion=3&scale=2", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_ne!(h[header::ETAG], etag.as_str());
+
+    let (_, _, b) = pedir(&st, "/health", None).await;
+    let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!(v["cliente"]["monstruos"], 2);
+}
+
+#[tokio::test]
+async fn mob_errores() {
+    let st = estado();
+    for (q, estado, texto) in [
+        ("", StatusCode::BAD_REQUEST, "falta «id»"),
+        ("id=0", StatusCode::BAD_REQUEST, "«id»"),
+        ("id=abc", StatusCode::BAD_REQUEST, "«id»"),
+        ("id=..%5Cdata", StatusCode::BAD_REQUEST, "«id»"),
+        (
+            "id=1002&direccion=8",
+            StatusCode::BAD_REQUEST,
+            "«direccion»",
+        ),
+        ("id=1002&scale=9", StatusCode::BAD_REQUEST, "«scale»"),
+        ("id=1002&format=png", StatusCode::BAD_REQUEST, "desconocido"),
+        ("id=1002&id=1003", StatusCode::BAD_REQUEST, "repetido"),
+        ("id=1999", StatusCode::NOT_FOUND, "no está en el cliente"),
+        ("id=1003", StatusCode::INTERNAL_SERVER_ERROR, "monstruo"),
+    ] {
+        let (s, _, b) = pedir(&st, &format!("/mob?{q}"), None).await;
+        let msg = String::from_utf8(b).unwrap();
+        assert_eq!(s, estado, "{q}: {msg}");
+        assert!(msg.contains(texto), "{q}: {msg}");
+    }
 }
 
 #[tokio::test]

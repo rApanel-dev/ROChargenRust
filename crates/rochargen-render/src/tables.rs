@@ -1,5 +1,6 @@
 //! Tablas del cliente que usa la composición: accesorios, armas, capas
-//! (prendas de espalda) y el orden de dibujo de las capas.
+//! (prendas de espalda), el orden de dibujo de las capas y el sprite de cada
+//! monstruo.
 //!
 //! Se leen con [`LuaTables::load_data`]: datos sí, funciones se saltan sin
 //! ejecutarse, en texto o compiladas (bytecode de Lua 5.1). Si una tabla
@@ -41,6 +42,8 @@ pub struct Tables {
     robes: HashMap<i64, String>,
     robe_small: HashSet<i64>,
     robe_layers: [Option<Table>; 4],
+    /// ID de monstruo → nombre de su sprite (`JobNameTable`).
+    monsters: HashMap<i64, String>,
     warnings: Vec<String>,
 }
 
@@ -98,6 +101,17 @@ impl Tables {
                     t.robe_layers[i] = lua.table(name).cloned();
                 }
             }
+        }
+        // Monstruos: `npcidentity.lub` define los `JT_…` (jobtbl) y
+        // `jobname.lub` les da el nombre del sprite.
+        let mut lua = LuaTables::new();
+        if t.read(
+            client,
+            &mut lua,
+            &DATAINFO,
+            &["npcidentity.lub", "jobname.lub"],
+        ) {
+            t.monsters = int_strings(lua.table("JobNameTable"));
         }
         t
     }
@@ -170,6 +184,19 @@ impl Tables {
     /// Nombre del sprite de un accesorio por su ID de vista.
     pub fn accessory(&self, view: u32) -> Option<&str> {
         self.accessories.get(&i64::from(view)).map(String::as_str)
+    }
+
+    /// Cantidad de IDs con nombre de sprite en `JobNameTable`.
+    pub fn monster_count(&self) -> usize {
+        self.monsters.len()
+    }
+
+    /// Nombre del sprite de un monstruo (o NPC) por su ID.
+    pub fn monster(&self, id: u32) -> Option<&str> {
+        self.monsters
+            .get(&i64::from(id))
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
     }
 
     /// Sufijo del sprite de un arma (`_검`) por su ID de vista. Las vistas

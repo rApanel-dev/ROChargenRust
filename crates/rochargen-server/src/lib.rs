@@ -1,4 +1,4 @@
-//! Servicio HTTP de ROChargenRust: imágenes de personajes e ítems para
+//! Servicio HTTP de ROChargenRust: imágenes de personajes, ítems y monstruos para
 //! cualquier web.
 //!
 //! - `GET /character?job=4008&hair=5&weapon=2&canvas=podium&scale=2`: la
@@ -6,6 +6,8 @@
 //! - `GET /item?sprite=빨간포션&tipo=icono`: el ícono (`tipo=icono`) o la imagen
 //!   grande (`tipo=grande`) de un ítem, por su nombre de sprite
 //!   (`identifiedResourceName` del itemInfo).
+//! - `GET /mob?id=1002&direccion=0`: GIF animado de un monstruo de pie, por
+//!   su ID (el sprite sale de `npcidentity.lub` + `jobname.lub`).
 //! - `GET /health`: estado, versión, carpeta del cliente, GRF y avisos.
 //!
 //! No usa base de datos: recibe la apariencia por parámetros. Cada respuesta
@@ -36,12 +38,12 @@ use axum::routing::get;
 use axum::{Json, Router};
 use rochargen_formats::vfs::Client;
 use rochargen_formats::{bmp, Error as FormatError};
-use rochargen_render::{output, Animation, Chargen};
+use rochargen_render::{output, Animation, Canvas, Chargen};
 use tokio::sync::Semaphore;
 
 use crate::cache::ByteCache;
 use crate::config::Config;
-use crate::params::{Format, ItemRequest, Limits, Request};
+use crate::params::{Format, ItemRequest, Limits, MobRequest, Request};
 
 /// Versión del servicio (cambia el ETag al actualizar).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -377,6 +379,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/character", get(character))
         .route("/item", get(item))
+        .route("/mob", get(mob))
         .route("/health", get(health))
         .with_state(state)
 }
@@ -421,6 +424,7 @@ async fn health(State(st): State<Arc<AppState>>) -> Response {
                 "cifrado": g.encrypted,
             })).collect::<Vec<_>>(),
             "data_suelta": cur.loose,
+            "monstruos": cur.chargen.monster_count(),
         },
         "recarga": {
             "cada_s": st.reload_every,
@@ -490,6 +494,15 @@ fn produce_item(chargen: &Chargen, req: &ItemRequest) -> Result<Vec<u8>, Failure
     }
 }
 
+/// Dibuja un monstruo de pie y lo codifica en GIF (corre en un hilo aparte).
+fn produce_mob(chargen: &Chargen, req: &MobRequest) -> Result<Vec<u8>, Failure> {
+    let io = |e: std::io::Error| Failure::Internal(e.to_string());
+    let anim = chargen
+        .animate_monster(req.id, req.direction, Canvas::Crop)
+        .map_err(format_failure)?;
+    output::encode_gif(&output::scale_animation(&anim, req.scale)).map_err(io)
+}
+
 async fn character(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -530,6 +543,27 @@ async fn item(
         content_type,
         "leer la imagen del ítem",
         move |c| produce_item(c, &req),
+    )
+    .await
+}
+
+async fn mob(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let req = match params::parse_mob(query.as_deref().unwrap_or(""), st.limits) {
+        Ok(r) => r,
+        Err(msg) => return text(StatusCode::BAD_REQUEST, msg),
+    };
+    let key = req.key();
+    serve(
+        st,
+        &headers,
+        key,
+        Format::Gif.content_type(),
+        "dibujar el monstruo",
+        move |c| produce_mob(c, &req),
     )
     .await
 }

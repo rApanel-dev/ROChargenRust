@@ -1,8 +1,8 @@
-//! Parámetros de `GET /character` y `GET /item`: lectura estricta y
-//! normalización.
+//! Parámetros de `GET /character`, `GET /item` y `GET /mob`: lectura estricta
+//! y normalización.
 //!
-//! En `/character` solo se aceptan números y valores de una lista fija:
-//! ningún texto del usuario llega a una ruta del cliente. En `/item`, el único
+//! En `/character` y `/mob` solo se aceptan números y valores de una lista
+//! fija: ningún texto del usuario llega a una ruta del cliente. En `/item`, el único
 //! texto es el nombre del sprite, que se valida aparte y solo puede apuntar a
 //! dos carpetas fijas del cliente. Un parámetro desconocido, repetido o fuera
 //! de rango es un error 400 con un mensaje claro.
@@ -366,6 +366,54 @@ pub fn parse_item(query: &str, limits: Limits) -> Result<ItemRequest, String> {
         kind,
         scale,
         format,
+    })
+}
+
+/// Una petición de `/mob` ya validada.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MobRequest {
+    /// ID del monstruo en rAthena (el mismo que usa el cliente).
+    pub id: u32,
+    /// Dirección 0-7 (0 = de frente).
+    pub direction: u8,
+    pub scale: u32,
+}
+
+impl MobRequest {
+    pub fn key(&self) -> String {
+        format!("mob|{}|d{}|x{}|gif", self.id, self.direction, self.scale)
+    }
+}
+
+/// Lee la consulta de `GET /mob?id=1002&direccion=0&scale=1`. Siempre
+/// responde un GIF animado con la animación de espera del monstruo.
+pub fn parse_mob(query: &str, limits: Limits) -> Result<MobRequest, String> {
+    if query.len() > MAX_QUERY {
+        return Err(format!("la consulta pasa de {MAX_QUERY} caracteres"));
+    }
+    let pairs: Vec<(String, String)> =
+        serde_urlencoded::from_str(query).map_err(|_| "consulta mal formada".to_string())?;
+    let mut id = None;
+    let mut direction = 0;
+    let mut scale = 1;
+    let mut seen = HashSet::new();
+    for (name, value) in &pairs {
+        if !seen.insert(name.as_str()) {
+            return Err(format!("parámetro repetido: «{name}»"));
+        }
+        let v = value.trim();
+        match name.as_str() {
+            "id" => id = Some(number(name, v, 1, 999_999_999)?),
+            "direccion" => direction = number(name, v, 0, 7)? as u8,
+            "scale" => scale = number(name, v, 1, limits.max_scale)?,
+            _ => return Err(format!("parámetro desconocido: «{name}»")),
+        }
+    }
+    let id = id.ok_or("falta «id»: el ID del monstruo")?;
+    Ok(MobRequest {
+        id,
+        direction,
+        scale,
     })
 }
 

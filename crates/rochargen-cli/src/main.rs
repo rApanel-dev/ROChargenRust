@@ -47,7 +47,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ActCmd,
     },
-    /// Inicia el servicio HTTP (GET /character, /item y /health). La configuración
+    /// Inicia el servicio HTTP (GET /character, /item, /mob y /health). La configuración
     /// sale del archivo TOML indicado y de las variables ROCHARGEN_*.
     Servir {
         /// Archivo de configuración (por ejemplo /srv/rochargen/rochargen.toml).
@@ -127,6 +127,23 @@ enum Cmd {
         /// Todos los fotogramas de la acción (APNG en .png o GIF en .gif).
         #[arg(long)]
         animar: bool,
+        /// Escala 1-8, píxel a píxel.
+        #[arg(long, default_value_t = 1)]
+        escala: u32,
+    },
+    /// Dibuja un monstruo de pie (GIF animado), por su ID de rAthena.
+    Monstruo {
+        /// Archivo de salida (.gif).
+        salida: PathBuf,
+        /// Carpeta del cliente (con DATA.INI).
+        #[arg(long)]
+        cliente: PathBuf,
+        /// ID del monstruo (1002 = Poring).
+        #[arg(long)]
+        id: u32,
+        /// Dirección 0-7 (0 = de frente).
+        #[arg(long, default_value_t = 0)]
+        direccion: u8,
         /// Escala 1-8, píxel a píxel.
         #[arg(long, default_value_t = 1)]
         escala: u32,
@@ -528,6 +545,37 @@ fn run(cli: Cli) -> Res<()> {
                 datos.len(),
                 rochargen_render::jobs::display_name(clase).unwrap_or("?"),
                 chargen.accessory_count()
+            );
+        }
+
+        Cmd::Monstruo {
+            salida,
+            cliente,
+            id,
+            direccion,
+            escala,
+        } => {
+            if !(1..=8).contains(&escala) {
+                return Err("la escala va de 1 a 8".into());
+            }
+            let chargen = Chargen::new(Client::open(&cliente)?)?;
+            for aviso in chargen.warnings() {
+                eprintln!("aviso: {aviso}");
+            }
+            let anim = chargen.animate_monster(id, direccion, Canvas::Crop)?;
+            let anim = output::scale_animation(&anim, escala);
+            let datos = output::encode_gif(&anim)?;
+            fs::write(&salida, &datos)?;
+            println!(
+                "{} ({}×{}, {} fotogramas de {} ms, {} bytes) · sprite «{}» · {} IDs en jobname.lub",
+                salida.display(),
+                anim.frames[0].width,
+                anim.frames[0].height,
+                anim.frames.len(),
+                anim.delays_ms[0],
+                datos.len(),
+                chargen.monster_name(id).unwrap_or("?"),
+                chargen.monster_count()
             );
         }
     }

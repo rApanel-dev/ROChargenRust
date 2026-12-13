@@ -21,6 +21,8 @@ Es la evolución de la idea de **ROChargen**, escrita desde cero en Rust.
 - Solo la cabeza, para avatares y listas.
 - Imágenes de ítems: el ícono y la imagen grande de cada ítem, sacados de tu
   cliente (`GET /item`), con el fondo magenta transparente.
+- Monstruos: un GIF animado de cada monstruo de pie, por su ID de rAthena
+  (`GET /mob`), con el sprite que indican las tablas de tu cliente.
 - PNG y WebP; animaciones en APNG y GIF; escalado sin borrosidad (*pixel art*).
 - Lienzo fijo para alinear varias figuras (por ejemplo, un podio), con los pies centrados o en el punto que elijas (`canvas=290x205@145,155`).
 - Todas las clases: básicas, segundas, trascendidas, terceras, cuartas,
@@ -100,6 +102,15 @@ itemInfo de tu cliente):
 
 Detalle en [docs/INSTALAR.md](docs/INSTALAR.md#parámetros-de-item).
 
+Los monstruos se piden por su ID; la respuesta es un GIF animado del monstruo
+de pie:
+
+```html
+<img src="/chargen/mob?id=1002" alt="Poring">
+```
+
+Detalle en [docs/INSTALAR.md](docs/INSTALAR.md#parámetros-de-mob).
+
 Con **rApanel** no hace falta nada de esto: el instalador lo configura y el
 panel arma las imágenes solo. Si tu rApanel tiene la sección **Archivos GRF**,
 sube los GRF ahí: ROChargenRust los usa directamente.
@@ -115,6 +126,7 @@ rochargen personaje lord-knight.png --cliente /ruta/al/cliente \
    --arma 2 --escudo 1 --capa 1 --podio --escala 2
 rochargen personaje lord-knight.gif --cliente /ruta/al/cliente \
    --clase 4008 --peinado 5 --arma 2 --accion 1 --direccion 1 --animar
+rochargen monstruo poring.gif --cliente /ruta/al/cliente --id 1002
 rochargen clases /ruta/al/cliente       # qué clases tienen sprite en tu cliente
 rochargen cliente /ruta/al/cliente      # qué GRF y carpetas encontró
 ```
@@ -154,7 +166,7 @@ Con Rust 1.91 o más nuevo también sirve `cargo build --release -p rochargen-cl
 |---|---|
 | `rochargen-formats` | Lee GRF, SPR, ACT, PAL, IMF, BMP y las tablas Lua del cliente (sin ejecutar código). |
 | `rochargen-render` | Arma el personaje con el orden de capas del juego y genera PNG, WebP, APNG y GIF. |
-| `rochargen-server` | El servicio HTTP: `GET /character`, `GET /item` y `GET /health`. |
+| `rochargen-server` | El servicio HTTP: `GET /character`, `GET /item`, `GET /mob` y `GET /health`. |
 | `rochargen` | El programa: herramienta de consola y servicio (`rochargen servir`). |
 
 ### Pruebas

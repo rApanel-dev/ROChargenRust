@@ -1,5 +1,6 @@
 //! Composición de un personaje: sombra, capa, escudo, cuerpo, cabeza,
-//! accesorios y arma.
+//! accesorios y arma. También dibuja monstruos (ver
+//! [`Chargen::animate_monster`]).
 //!
 //! Cada parte tiene su SPR (imágenes) y su ACT (dónde va cada imagen en cada
 //! fotograma). Las partes se encajan con los **puntos de anclaje**: cada parte
@@ -345,6 +346,16 @@ impl Chargen {
         self.tables.accessory(view)
     }
 
+    /// Cantidad de IDs con nombre de sprite en las tablas de monstruos.
+    pub fn monster_count(&self) -> usize {
+        self.tables.monster_count()
+    }
+
+    /// Nombre del sprite de un monstruo por su ID (`JobNameTable`).
+    pub fn monster_name(&self, id: u32) -> Option<&str> {
+        self.tables.monster(id)
+    }
+
     /// Una parte, desde la caché o leída del cliente.
     fn part(&self, base: &str, palette: Option<String>) -> Result<Arc<Part>> {
         let key = format!("{base}|{}", palette.as_deref().unwrap_or(""));
@@ -440,11 +451,51 @@ impl Chargen {
             .map(|&f| self.layers(&loaded, a, f))
             .collect::<Result<Vec<_>>>()?;
         let images = draw_all(&sets, canvas);
-        let delay = if delay.is_finite() {
-            delay.round().clamp(10.0, 10_000.0) as u32
-        } else {
-            100
-        };
+        let delay = delay_ms(delay);
+        Ok(Animation {
+            delays_ms: vec![delay; images.len()],
+            frames: images,
+        })
+    }
+
+    /// Dibuja un monstruo de pie (su animación de espera, acción 0) mirando
+    /// hacia `direction` (0-7, 0 = de frente). El sprite sale de las tablas
+    /// del cliente (`npcidentity.lub` + `jobname.lub`) y se busca en
+    /// `data\sprite\몬스터\` y, si no está, en `data\sprite\npc\`.
+    /// Sin sombra: el cliente la dibuja aparte.
+    pub fn animate_monster(&self, id: u32, direction: u8, canvas: Canvas) -> Result<Animation> {
+        canvas.check()?;
+        let name = self
+            .monster_name(id)
+            .ok_or_else(|| Error::NotFound(format!("monstruo {id} (sin sprite en jobname.lub)")))?
+            .to_ascii_lowercase();
+        let mut found = None;
+        for dir in MONSTER_FOLDERS {
+            found = self.optional_part(Some(format!("data\\sprite\\{dir}\\{name}")))?;
+            if found.is_some() {
+                break;
+            }
+        }
+        let part =
+            found.ok_or_else(|| Error::NotFound(format!("sprite del monstruo {id} ({name})")))?;
+        let action = usize::from(direction % 8);
+        let idle = part
+            .act
+            .actions
+            .get(action)
+            .or_else(|| part.act.actions.first())
+            .ok_or_else(|| Error::NotFound(format!("acciones del monstruo {id} ({name})")))?;
+        let count = idle.motions.len().clamp(1, MAX_FRAMES) as u32;
+        let delay = delay_ms(idle.delay_ms);
+        let sets = (0..count)
+            .map(|f| {
+                let (motion, _) = pick_motion(&part.act, action, f)?;
+                let mut out = Vec::new();
+                place(&mut out, &part, motion, (0, 0));
+                Ok(out)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let images = draw_all(&sets, canvas);
         Ok(Animation {
             delays_ms: vec![delay; images.len()],
             frames: images,
@@ -606,6 +657,18 @@ impl Chargen {
             put(&mut placed, p, action, frame)?;
         }
         Ok(placed)
+    }
+}
+
+/// Carpetas donde se busca el sprite de un monstruo, por prioridad.
+const MONSTER_FOLDERS: [&str; 2] = ["몬스터", "npc"];
+
+/// Demora de un fotograma en milisegundos, a partir de la del ACT.
+fn delay_ms(delay: f32) -> u32 {
+    if delay.is_finite() {
+        delay.round().clamp(10.0, 10_000.0) as u32
+    } else {
+        100
     }
 }
 
@@ -1556,5 +1619,87 @@ mod tests {
             .render_on(&Appearance::default(), Canvas::fixed(20, 20))
             .unwrap();
         assert_eq!((fijo.width, fijo.height), (20, 20));
+    }
+
+    /// Tablas de monstruos: Poring (1002) y un NPC (1003) sin sprite en
+    /// 몬스터, que está en la carpeta npc.
+    fn tablas_monstruos(files: &mut Vec<(String, Vec<u8>)>) {
+        files.push((
+            format!("{DATAINFO}npcidentity.lub"),
+            lua("jobtbl = { JT_PORING = 1002, JT_TABLERO = 1003, JT_FANTASMA = 1004 }\n"),
+        ));
+        files.push((
+            format!("{DATAINFO}jobname.lub"),
+            lua(concat!(
+                "JobNameTable = {\n",
+                "  [jobtbl.JT_PORING] = \"PORING\",\n",
+                "  [jobtbl.JT_TABLERO] = \"Tablero\",\n",
+                "  [jobtbl.JT_FANTASMA] = \"fantasma\",\n",
+                "}\n"
+            )),
+        ));
+    }
+
+    #[test]
+    fn el_monstruo_sale_de_las_tablas_y_se_anima_de_pie() {
+        let mut files = Vec::new();
+        tablas_monstruos(&mut files);
+        files.push(("data\\sprite\\몬스터\\poring.spr".into(), spr(ROJO)));
+        files.push((
+            "data\\sprite\\몬스터\\poring.act".into(),
+            act_m((0, 0), 40, 3, 2),
+        ));
+        let g = generador(files);
+        assert_eq!(g.monster_count(), 3);
+        assert_eq!(g.monster_name(1002), Some("PORING"));
+        for direccion in [0, 5, 13] {
+            let anim = g.animate_monster(1002, direccion, Canvas::Crop).unwrap();
+            assert_eq!(anim.frames.len(), 3);
+            assert_eq!(anim.delays_ms, vec![100; 3]);
+            let (w, h) = (anim.frames[0].width, anim.frames[0].height);
+            assert!(anim.frames.iter().all(|f| (f.width, f.height) == (w, h)));
+            // 2 px de cuerpo + 4 px de recorrido + 2 de margen.
+            assert_eq!(w, 8);
+            assert!(anim.frames.iter().all(|f| tiene(f, ROJO)));
+        }
+    }
+
+    #[test]
+    fn el_monstruo_se_busca_tambien_en_la_carpeta_npc() {
+        let mut files = Vec::new();
+        tablas_monstruos(&mut files);
+        files.push(("data\\sprite\\npc\\tablero.spr".into(), spr(AZUL)));
+        files.push(("data\\sprite\\npc\\tablero.act".into(), act_n((0, 0), 8)));
+        let g = generador(files);
+        let anim = g.animate_monster(1003, 0, Canvas::Crop).unwrap();
+        assert_eq!(anim.frames.len(), 1);
+        assert!(tiene(&anim.frames[0], AZUL));
+    }
+
+    #[test]
+    fn un_monstruo_sin_tabla_o_sin_sprite_no_esta_en_el_cliente() {
+        let mut files = Vec::new();
+        tablas_monstruos(&mut files);
+        let g = generador(files);
+        // Sin nombre en jobname.lub.
+        let e = g.animate_monster(1999, 0, Canvas::Crop).unwrap_err();
+        assert!(
+            matches!(e, Error::NotFound(ref m) if m.contains("1999")),
+            "{e}"
+        );
+        // Con nombre, pero sin sprite.
+        let e = g.animate_monster(1004, 0, Canvas::Crop).unwrap_err();
+        assert!(
+            matches!(e, Error::NotFound(ref m) if m.contains("fantasma")),
+            "{e}"
+        );
+        // Sin las tablas: un aviso, y los personajes se dibujan igual.
+        let g = generador(base((0, 0)));
+        assert_eq!(g.monster_count(), 0);
+        assert!(g
+            .warnings()
+            .iter()
+            .any(|w| w.starts_with("npcidentity.lub")));
+        assert!(g.render(&Appearance::default()).is_ok());
     }
 }

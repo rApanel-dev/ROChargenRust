@@ -338,6 +338,23 @@ mismo, como en el juego.
 Respuestas: `200` con la imagen; `304`; `400` parámetros inválidos; `404` si
 el cliente no tiene esa imagen; `500` si el BMP está dañado.
 
+## Parámetros de `/mob`
+
+Un GIF animado del monstruo de pie (su animación de espera), recortado a su
+contenido y sin sombra. El sprite sale de las tablas del cliente
+(`npcidentity.lub` y `jobname.lub`, en texto o compiladas) y se busca en
+`data\sprite\몬스터\` y, si no está, en `data\sprite\npc\`.
+
+| Parámetro | Valores | Qué es |
+|---|---|---|
+| `id` | número, **obligatorio** | ID del monstruo en rAthena (por ejemplo `1002`, Poring) |
+| `direccion` | `0`-`7` (por defecto `0`, de frente) | Hacia dónde mira |
+| `scale` | `1`-`4` | |
+
+Respuestas: `200` con el GIF; `304`; `400` parámetros inválidos; `404` si el ID
+no está en `jobname.lub` o su sprite no está en el cliente; `500` si el sprite
+está dañado.
+
 ## `/health`
 
 Estado en JSON: `version`, `grf` (los GRF en uso), `avisos` (tablas que no se
@@ -345,8 +362,8 @@ pudieron leer, o una recarga que falló), `cache`, y además:
 
 - `cliente`: `carpeta` (la que se usa), `carpetas` (la lista configurada),
   `saltadas` (carpeta y motivo), `huella` (cambia con cada parche),
-  `grf_detalle` (nombre, bytes, versión y cantidad de archivos de cada GRF) y
-  `data_suelta`.
+  `grf_detalle` (nombre, bytes, versión y cantidad de archivos de cada GRF),
+  `data_suelta` y `monstruos` (cuántos IDs tienen sprite en `jobname.lub`).
 - `recarga`: `cada_s`, `ultima` (segundos Unix de la última recarga) y `error`.
 
 ## Actualizar
