@@ -352,8 +352,9 @@ contenido y sin sombra. El sprite sale de las tablas del cliente
 | `scale` | `1`-`4` | |
 
 Respuestas: `200` con el GIF; `304`; `400` parámetros inválidos; `404` si el ID
-no está en `jobname.lub` o su sprite no está en el cliente; `500` si el sprite
-está dañado.
+no está en `jobname.lub` o su sprite no está en el cliente; `422` si el
+monstruo es un modelo 3D (`.gr2`: guardianes, Emperium, cofres), que el cliente
+dibuja en 3D y no tiene sprite; `500` si el sprite está dañado.
 
 ## `/health`
 

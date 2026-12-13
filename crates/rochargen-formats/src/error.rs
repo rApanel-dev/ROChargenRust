@@ -30,6 +30,11 @@ pub enum Error {
 
     #[error("ruta no permitida: {0}")]
     InvalidPath(String),
+
+    /// Existe en el cliente, pero como modelo 3D (.gr2: guardianes, Emperium,
+    /// cofres…), que el cliente dibuja en 3D: no hay sprite que dibujar.
+    #[error("es un modelo 3D, no un sprite: {0}")]
+    Model3d(String),
 }
 
 /// Resultado de los lectores.

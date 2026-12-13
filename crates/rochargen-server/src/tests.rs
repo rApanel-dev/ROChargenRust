@@ -117,12 +117,12 @@ fn llenar(dir: &std::path::Path) {
     std::fs::create_dir_all(&monstruos).unwrap();
     std::fs::write(
         tablas.join("npcidentity.lub"),
-        "jobtbl = { JT_PORING = 1002, JT_ROTO = 1003 }\n",
+        "jobtbl = { JT_PORING = 1002, JT_ROTO = 1003, JT_EMPELIUM = 1288 }\n",
     )
     .unwrap();
     std::fs::write(
         tablas.join("jobname.lub"),
-        "JobNameTable = { [jobtbl.JT_PORING] = \"PORING\", [jobtbl.JT_ROTO] = \"roto\" }\n",
+        "JobNameTable = { [jobtbl.JT_PORING] = \"PORING\", [jobtbl.JT_ROTO] = \"roto\", [jobtbl.JT_EMPELIUM] = \"empelium90_0.gr2\" }\n",
     )
     .unwrap();
     std::fs::write(monstruos.join("poring.spr"), spr([255, 0, 255])).unwrap();
@@ -359,7 +359,7 @@ async fn mob_gif_animado_de_pie() {
 
     let (_, _, b) = pedir(&st, "/health", None).await;
     let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(v["cliente"]["monstruos"], 2);
+    assert_eq!(v["cliente"]["monstruos"], 3);
 }
 
 #[tokio::test]
@@ -379,6 +379,7 @@ async fn mob_errores() {
         ("id=1002&format=png", StatusCode::BAD_REQUEST, "desconocido"),
         ("id=1002&id=1003", StatusCode::BAD_REQUEST, "repetido"),
         ("id=1999", StatusCode::NOT_FOUND, "no está en el cliente"),
+        ("id=1288", StatusCode::UNPROCESSABLE_ENTITY, "modelo 3D"),
         ("id=1003", StatusCode::INTERNAL_SERVER_ERROR, "monstruo"),
     ] {
         let (s, _, b) = pedir(&st, &format!("/mob?{q}"), None).await;

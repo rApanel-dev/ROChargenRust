@@ -469,6 +469,9 @@ impl Chargen {
             .monster_name(id)
             .ok_or_else(|| Error::NotFound(format!("monstruo {id} (sin sprite en jobname.lub)")))?
             .to_ascii_lowercase();
+        if name.ends_with(".gr2") {
+            return Err(Error::Model3d(format!("monstruo {id} ({name})")));
+        }
         let mut found = None;
         for dir in MONSTER_FOLDERS {
             found = self.optional_part(Some(format!("data\\sprite\\{dir}\\{name}")))?;
@@ -1626,7 +1629,7 @@ mod tests {
     fn tablas_monstruos(files: &mut Vec<(String, Vec<u8>)>) {
         files.push((
             format!("{DATAINFO}npcidentity.lub"),
-            lua("jobtbl = { JT_PORING = 1002, JT_TABLERO = 1003, JT_FANTASMA = 1004 }\n"),
+            lua("jobtbl = { JT_PORING = 1002, JT_TABLERO = 1003, JT_FANTASMA = 1004, JT_EMPELIUM = 1288 }\n"),
         ));
         files.push((
             format!("{DATAINFO}jobname.lub"),
@@ -1635,6 +1638,7 @@ mod tests {
                 "  [jobtbl.JT_PORING] = \"PORING\",\n",
                 "  [jobtbl.JT_TABLERO] = \"Tablero\",\n",
                 "  [jobtbl.JT_FANTASMA] = \"fantasma\",\n",
+                "  [jobtbl.JT_EMPELIUM] = \"empelium90_0.gr2\",\n",
                 "}\n"
             )),
         ));
@@ -1650,7 +1654,7 @@ mod tests {
             act_m((0, 0), 40, 3, 2),
         ));
         let g = generador(files);
-        assert_eq!(g.monster_count(), 3);
+        assert_eq!(g.monster_count(), 4);
         assert_eq!(g.monster_name(1002), Some("PORING"));
         for direccion in [0, 5, 13] {
             let anim = g.animate_monster(1002, direccion, Canvas::Crop).unwrap();
@@ -1691,6 +1695,12 @@ mod tests {
         let e = g.animate_monster(1004, 0, Canvas::Crop).unwrap_err();
         assert!(
             matches!(e, Error::NotFound(ref m) if m.contains("fantasma")),
+            "{e}"
+        );
+        // Un modelo 3D (.gr2) no es un sprite: error propio, no «falta».
+        let e = g.animate_monster(1288, 0, Canvas::Crop).unwrap_err();
+        assert!(
+            matches!(e, Error::Model3d(ref m) if m.contains("empelium90_0.gr2")),
             "{e}"
         );
         // Sin las tablas: un aviso, y los personajes se dibujan igual.

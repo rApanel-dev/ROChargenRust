@@ -446,12 +446,15 @@ fn text(status: StatusCode, msg: impl Into<String>) -> Response {
 
 enum Failure {
     NotFound(String),
+    /// Un modelo 3D (.gr2): está en el cliente, pero no se puede dibujar.
+    Model3d(String),
     Internal(String),
 }
 
 fn format_failure(e: FormatError) -> Failure {
     match e {
         FormatError::NotFound(what) => Failure::NotFound(what),
+        FormatError::Model3d(what) => Failure::Model3d(what),
         other => Failure::Internal(other.to_string()),
     }
 }
@@ -651,6 +654,10 @@ async fn serve(
         Ok(Err(Failure::NotFound(missing))) => text(
             StatusCode::NOT_FOUND,
             format!("no está en el cliente: {missing}"),
+        ),
+        Ok(Err(Failure::Model3d(what))) => text(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("es un modelo 3D, no un sprite: {what}"),
         ),
         Ok(Err(Failure::Internal(msg))) => {
             eprintln!("error al {what} «{key}»: {msg}");
