@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use rochargen_render::{action, jobs, Appearance, Canvas, Sex};
+use rochargen_render::{action, jobs, Appearance, Canvas, MobMotion, Sex};
 
 /// Largo máximo de la consulta.
 pub const MAX_QUERY: usize = 1024;
@@ -377,16 +377,27 @@ pub struct MobRequest {
     /// Dirección 0-7 (0 = de frente).
     pub direction: u8,
     pub scale: u32,
+    /// Espera (por defecto), caminar o auto (camina si la espera está quieta).
+    pub motion: MobMotion,
+    /// Velocidad de rAthena (`WalkSpeed`, 150 = normal): ajusta la demora al caminar.
+    pub walk_speed: Option<u32>,
 }
 
 impl MobRequest {
     pub fn key(&self) -> String {
-        format!("mob|{}|d{}|x{}|gif", self.id, self.direction, self.scale)
+        format!(
+            "mob|{}|d{}|x{}|{:?}|v{}|gif",
+            self.id,
+            self.direction,
+            self.scale,
+            self.motion,
+            self.walk_speed.unwrap_or(0)
+        )
     }
 }
 
-/// Lee la consulta de `GET /mob?id=1002&direccion=0&scale=1`. Siempre
-/// responde un GIF animado con la animación de espera del monstruo.
+/// Lee la consulta de `GET /mob?id=1002&direccion=0&scale=1&accion=espera&velocidad=150`.
+/// Siempre responde un GIF animado.
 pub fn parse_mob(query: &str, limits: Limits) -> Result<MobRequest, String> {
     if query.len() > MAX_QUERY {
         return Err(format!("la consulta pasa de {MAX_QUERY} caracteres"));
@@ -396,6 +407,8 @@ pub fn parse_mob(query: &str, limits: Limits) -> Result<MobRequest, String> {
     let mut id = None;
     let mut direction = 0;
     let mut scale = 1;
+    let mut motion = MobMotion::Idle;
+    let mut walk_speed = None;
     let mut seen = HashSet::new();
     for (name, value) in &pairs {
         if !seen.insert(name.as_str()) {
@@ -406,6 +419,15 @@ pub fn parse_mob(query: &str, limits: Limits) -> Result<MobRequest, String> {
             "id" => id = Some(number(name, v, 1, 999_999_999)?),
             "direccion" => direction = number(name, v, 0, 7)? as u8,
             "scale" => scale = number(name, v, 1, limits.max_scale)?,
+            "accion" => {
+                motion = match v {
+                    "espera" => MobMotion::Idle,
+                    "caminar" => MobMotion::Walk,
+                    "auto" => MobMotion::Auto,
+                    _ => return Err("«accion» va de espera, caminar o auto".into()),
+                }
+            }
+            "velocidad" => walk_speed = Some(number(name, v, 20, 1000)?),
             _ => return Err(format!("parámetro desconocido: «{name}»")),
         }
     }
@@ -414,6 +436,8 @@ pub fn parse_mob(query: &str, limits: Limits) -> Result<MobRequest, String> {
         id,
         direction,
         scale,
+        motion,
+        walk_speed,
     })
 }
 

@@ -212,6 +212,25 @@ pub fn encode_apng(anim: &Animation) -> io::Result<Vec<u8>> {
 const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 /// GIF que se repite sin fin, con transparencia de 1 bit (tramada).
+/// Quita la transparencia parcial: lo que se ve (alfa ≥ 16) queda opaco con su
+/// color y lo demás, transparente. Para los monstruos semitransparentes
+/// (fantasmas como Seyren): en un GIF, el tramado de `encode_gif` los deja
+/// como un tablero de puntos; opacos se ven limpios, como en el paquete de
+/// imágenes de siempre.
+pub fn opaque_animation(anim: &Animation) -> Animation {
+    let mut out = anim.clone();
+    for f in &mut out.frames {
+        for p in f.pixels.chunks_exact_mut(4) {
+            if p[3] >= 16 {
+                p[3] = 255;
+            } else {
+                p.copy_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+    out
+}
+
 pub fn encode_gif(anim: &Animation) -> io::Result<Vec<u8>> {
     let (width, height) = check_animation(anim)?;
     let (w16, h16) = (
@@ -366,6 +385,17 @@ mod tests {
             &[0, 0, 255, 100],
             "conserva la transparencia parcial"
         );
+    }
+
+    #[test]
+    fn opaca_lo_semitransparente_y_borra_lo_casi_invisible() {
+        let mut a = anim();
+        a.frames[0].pixels[..8].copy_from_slice(&[10, 20, 30, 128, 1, 2, 3, 10]);
+        let o = opaque_animation(&a);
+        assert_eq!(&o.frames[0].pixels[..8], &[10, 20, 30, 255, 0, 0, 0, 0]);
+        // El segundo fotograma (alfa 100) queda opaco con su color.
+        assert_eq!(&o.frames[1].pixels[..4], &[0, 0, 255, 255]);
+        assert_eq!(o.delays_ms, a.delays_ms);
     }
 
     #[test]

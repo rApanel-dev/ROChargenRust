@@ -21,7 +21,7 @@ Es la evolución de la idea de **ROChargen**, escrita desde cero en Rust.
 - Solo la cabeza, para avatares y listas.
 - Imágenes de ítems: el ícono y la imagen grande de cada ítem, sacados de tu
   cliente (`GET /item`), con el fondo magenta transparente.
-- Monstruos: un GIF animado de cada monstruo de pie, por su ID de rAthena
+- Monstruos: un GIF animado de cada monstruo, de pie o caminando, por su ID de rAthena
   (`GET /mob`), con el sprite que indican las tablas de tu cliente.
 - PNG y WebP; animaciones en APNG y GIF; escalado sin borrosidad (*pixel art*).
 - Lienzo fijo para alinear varias figuras (por ejemplo, un podio), con los pies centrados o en el punto que elijas (`canvas=290x205@145,155`).
@@ -103,10 +103,11 @@ itemInfo de tu cliente):
 Detalle en [docs/INSTALAR.md](docs/INSTALAR.md#parámetros-de-item).
 
 Los monstruos se piden por su ID; la respuesta es un GIF animado del monstruo
-de pie:
+de pie o, con `accion=caminar`, caminando a su velocidad:
 
 ```html
 <img src="/chargen/mob?id=1002" alt="Poring">
+<img src="/chargen/mob?id=1002&accion=caminar&velocidad=400" alt="Poring">
 ```
 
 Detalle en [docs/INSTALAR.md](docs/INSTALAR.md#parámetros-de-mob).
@@ -127,6 +128,8 @@ rochargen personaje lord-knight.png --cliente /ruta/al/cliente \
 rochargen personaje lord-knight.gif --cliente /ruta/al/cliente \
    --clase 4008 --peinado 5 --arma 2 --accion 1 --direccion 1 --animar
 rochargen monstruo poring.gif --cliente /ruta/al/cliente --id 1002
+rochargen monstruo poring.gif --cliente /ruta/al/cliente --id 1002 \
+   --accion caminar --velocidad 400
 rochargen clases /ruta/al/cliente       # qué clases tienen sprite en tu cliente
 rochargen cliente /ruta/al/cliente      # qué GRF y carpetas encontró
 ```

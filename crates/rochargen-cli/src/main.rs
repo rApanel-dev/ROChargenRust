@@ -13,7 +13,7 @@ use rochargen_formats::pal::Palette;
 use rochargen_formats::spr::{Image, Sprite};
 use rochargen_formats::vfs::{sanitize, Client};
 use rochargen_render::output;
-use rochargen_render::{Appearance, Canvas, Chargen, Sex};
+use rochargen_render::{Appearance, Canvas, Chargen, MobMotion, Sex};
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -147,6 +147,12 @@ enum Cmd {
         /// Escala 1-8, píxel a píxel.
         #[arg(long, default_value_t = 1)]
         escala: u32,
+        /// espera (de pie), caminar o auto (camina si la espera está quieta).
+        #[arg(long, default_value = "espera")]
+        accion: String,
+        /// Velocidad de rAthena (WalkSpeed, 150 = normal) para caminar.
+        #[arg(long)]
+        velocidad: Option<u32>,
     },
 }
 
@@ -554,16 +560,25 @@ fn run(cli: Cli) -> Res<()> {
             id,
             direccion,
             escala,
+            accion,
+            velocidad,
         } => {
             if !(1..=8).contains(&escala) {
                 return Err("la escala va de 1 a 8".into());
             }
+            let movimiento = match accion.as_str() {
+                "espera" => MobMotion::Idle,
+                "caminar" => MobMotion::Walk,
+                "auto" => MobMotion::Auto,
+                _ => return Err("--accion va de espera, caminar o auto".into()),
+            };
             let chargen = Chargen::new(Client::open(&cliente)?)?;
             for aviso in chargen.warnings() {
                 eprintln!("aviso: {aviso}");
             }
-            let anim = chargen.animate_monster(id, direccion, Canvas::Crop)?;
-            let anim = output::scale_animation(&anim, escala);
+            let anim =
+                chargen.animate_monster_as(id, direccion, movimiento, velocidad, Canvas::Crop)?;
+            let anim = output::scale_animation(&output::opaque_animation(&anim), escala);
             let datos = output::encode_gif(&anim)?;
             fs::write(&salida, &datos)?;
             println!(

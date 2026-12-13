@@ -235,6 +235,19 @@ pub const PODIUM_HEIGHT: u32 = 150;
 /// Máximo de fotogramas de una animación.
 pub const MAX_FRAMES: usize = 64;
 
+/// Qué animación de un monstruo dibujar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MobMotion {
+    /// De pie (acciones 0-7 del ACT).
+    #[default]
+    Idle,
+    /// Caminando (acciones 8-15); si el ACT no la trae, de pie.
+    Walk,
+    /// De pie, salvo que esa animación sea de un solo fotograma (quieta):
+    /// entonces caminando.
+    Auto,
+}
+
 /// Una animación: fotogramas del mismo tamaño y la demora de cada uno.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Animation {
@@ -458,12 +471,30 @@ impl Chargen {
         })
     }
 
-    /// Dibuja un monstruo de pie (su animación de espera, acción 0) mirando
-    /// hacia `direction` (0-7, 0 = de frente). El sprite sale de las tablas
-    /// del cliente (`npcidentity.lub` + `jobname.lub`) y se busca en
-    /// `data\sprite\몬스터\` y, si no está, en `data\sprite\npc\`.
-    /// Sin sombra: el cliente la dibuja aparte.
+    /// Dibuja un monstruo de pie (su animación de espera) mirando hacia
+    /// `direction` (0-7, 0 = de frente). Igual que
+    /// [`Chargen::animate_monster_as`] con [`MobMotion::Idle`].
     pub fn animate_monster(&self, id: u32, direction: u8, canvas: Canvas) -> Result<Animation> {
+        self.animate_monster_as(id, direction, MobMotion::Idle, None, canvas)
+    }
+
+    /// Dibuja un monstruo animado mirando hacia `direction` (0-7, 0 = de
+    /// frente). El sprite sale de las tablas del cliente (`npcidentity.lub` +
+    /// `jobname.lub`) y se busca en `data\sprite\몬스터\` y, si no está, en
+    /// `data\sprite\npc\`. Sin sombra: el cliente la dibuja aparte.
+    ///
+    /// En el ACT de un monstruo, las acciones 0-7 son la espera y 8-15
+    /// caminar. Al caminar, `walk_speed` (la velocidad de rAthena, 150 =
+    /// normal) ajusta la demora de cada fotograma como lo hace el cliente:
+    /// demora × velocidad / 150. Sin ella se usa la demora del ACT.
+    pub fn animate_monster_as(
+        &self,
+        id: u32,
+        direction: u8,
+        motion: MobMotion,
+        walk_speed: Option<u32>,
+        canvas: Canvas,
+    ) -> Result<Animation> {
         canvas.check()?;
         let name = self
             .monster_name(id)
@@ -481,20 +512,33 @@ impl Chargen {
         }
         let part =
             found.ok_or_else(|| Error::NotFound(format!("sprite del monstruo {id} ({name})")))?;
-        let action = usize::from(direction % 8);
-        let idle = part
-            .act
-            .actions
-            .get(action)
-            .or_else(|| part.act.actions.first())
-            .ok_or_else(|| Error::NotFound(format!("acciones del monstruo {id} ({name})")))?;
-        let count = idle.motions.len().clamp(1, MAX_FRAMES) as u32;
-        let delay = delay_ms(idle.delay_ms);
+        let actions = &part.act.actions;
+        if actions.is_empty() {
+            return Err(Error::NotFound(format!(
+                "acciones del monstruo {id} ({name})"
+            )));
+        }
+        let dir = usize::from(direction % 8);
+        let idle = if dir < actions.len() { dir } else { 0 };
+        let walk = (8 + dir < actions.len()).then_some(8 + dir);
+        let walking = match motion {
+            MobMotion::Idle => None,
+            MobMotion::Walk => walk,
+            MobMotion::Auto => walk.filter(|_| actions[idle].motions.len() <= 1),
+        };
+        let action = walking.unwrap_or(idle);
+        let chosen = &actions[action];
+        let count = chosen.motions.len().clamp(1, MAX_FRAMES) as u32;
+        let mut delay = chosen.delay_ms;
+        if let (Some(_), Some(speed)) = (walking, walk_speed) {
+            delay *= speed as f32 / 150.0;
+        }
+        let delay = delay_ms(delay);
         let sets = (0..count)
             .map(|f| {
-                let (motion, _) = pick_motion(&part.act, action, f)?;
+                let (m, _) = pick_motion(&part.act, action, f)?;
                 let mut out = Vec::new();
-                place(&mut out, &part, motion, (0, 0));
+                place(&mut out, &part, m, (0, 0));
                 Ok(out)
             })
             .collect::<Result<Vec<_>>>()?;
@@ -1668,6 +1712,94 @@ mod tests {
         }
     }
 
+    /// ACT con `n` acciones y `motions(i)` fotogramas en la acción `i`
+    /// (cada fotograma corre la capa 2 px, para que sean distintos).
+    fn act_v(n: u16, motions: impl Fn(usize) -> u32) -> Vec<u8> {
+        let mut d = b"AC".to_vec();
+        d.extend_from_slice(&[3, 2]);
+        d.extend_from_slice(&n.to_le_bytes());
+        d.extend_from_slice(&[0u8; 10]);
+        for i in 0..usize::from(n) {
+            let m = motions(i);
+            d.extend_from_slice(&m.to_le_bytes());
+            for k in 0..m as i32 {
+                d.extend_from_slice(&[0u8; 32]);
+                d.extend_from_slice(&1u32.to_le_bytes());
+                for v in [k * 2, 0, 0, 0] {
+                    d.extend_from_slice(&v.to_le_bytes());
+                }
+                d.extend_from_slice(&[255, 255, 255, 255]);
+                d.extend_from_slice(&1.0f32.to_le_bytes());
+                for v in [0i32, 0, -1, 1, 0, 0, 0, 0] {
+                    d.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        d.extend_from_slice(&0u32.to_le_bytes());
+        for _ in 0..n {
+            d.extend_from_slice(&4.0f32.to_le_bytes());
+        }
+        d
+    }
+
+    #[test]
+    fn el_monstruo_camina_con_su_velocidad_o_solo_si_esta_quieto() {
+        let mut files = Vec::new();
+        tablas_monstruos(&mut files);
+        // Espera quieta (1 fotograma) y caminar de 3.
+        files.push(("data\\sprite\\몬스터\\poring.spr".into(), spr(ROJO)));
+        files.push((
+            "data\\sprite\\몬스터\\poring.act".into(),
+            act_v(40, |i| if i < 8 { 1 } else { 3 }),
+        ));
+        // Espera de 3 fotogramas: «auto» la deja.
+        files.push(("data\\sprite\\몬스터\\fantasma.spr".into(), spr(AZUL)));
+        files.push((
+            "data\\sprite\\몬스터\\fantasma.act".into(),
+            act_m((0, 0), 40, 3, 2),
+        ));
+        let g = generador(files);
+        let anim = |id, m, v| g.animate_monster_as(id, 0, m, v, Canvas::Crop).unwrap();
+
+        let a = anim(1002, MobMotion::Idle, Some(300));
+        assert_eq!(
+            (a.frames.len(), a.delays_ms[0]),
+            (1, 100),
+            "espera: la velocidad no cuenta"
+        );
+        let a = anim(1002, MobMotion::Walk, None);
+        assert_eq!(
+            (a.frames.len(), a.delays_ms[0]),
+            (3, 100),
+            "caminar con la demora del ACT"
+        );
+        let a = anim(1002, MobMotion::Walk, Some(300));
+        assert_eq!(
+            a.delays_ms,
+            vec![200; 3],
+            "300 es el doble de lento que 150"
+        );
+        let a = anim(1002, MobMotion::Auto, Some(75));
+        assert_eq!(
+            (a.frames.len(), a.delays_ms[0]),
+            (3, 50),
+            "auto: espera quieta → camina"
+        );
+        let a = anim(1004, MobMotion::Auto, Some(300));
+        assert_eq!(
+            (a.frames.len(), a.delays_ms[0]),
+            (3, 100),
+            "auto: espera animada → espera"
+        );
+        assert_eq!(
+            g.animate_monster(1002, 0, Canvas::Crop)
+                .unwrap()
+                .frames
+                .len(),
+            1
+        );
+    }
+
     #[test]
     fn el_monstruo_se_busca_tambien_en_la_carpeta_npc() {
         let mut files = Vec::new();
@@ -1676,6 +1808,11 @@ mod tests {
         files.push(("data\\sprite\\npc\\tablero.act".into(), act_n((0, 0), 8)));
         let g = generador(files);
         let anim = g.animate_monster(1003, 0, Canvas::Crop).unwrap();
+        // Sin acciones de caminar (solo 8), «caminar» deja la espera.
+        let camina = g
+            .animate_monster_as(1003, 0, MobMotion::Walk, Some(300), Canvas::Crop)
+            .unwrap();
+        assert_eq!(camina, anim);
         assert_eq!(anim.frames.len(), 1);
         assert!(tiene(&anim.frames[0], AZUL));
     }

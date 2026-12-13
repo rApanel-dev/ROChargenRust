@@ -357,6 +357,15 @@ async fn mob_gif_animado_de_pie() {
     assert_eq!(s, StatusCode::OK);
     assert_ne!(h[header::ETAG], etag.as_str());
 
+    // Caminar y su velocidad son imágenes distintas (otra clave de caché).
+    let (s, h1, _) = pedir(&st, "/mob?id=1002&accion=caminar", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, h2, _) = pedir(&st, "/mob?id=1002&accion=caminar&velocidad=300", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_ne!(h1[header::ETAG], h2[header::ETAG]);
+    let (s, _, _) = pedir(&st, "/mob?id=1002&accion=auto&velocidad=150", None).await;
+    assert_eq!(s, StatusCode::OK);
+
     let (_, _, b) = pedir(&st, "/health", None).await;
     let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(v["cliente"]["monstruos"], 3);
@@ -378,6 +387,17 @@ async fn mob_errores() {
         ("id=1002&scale=9", StatusCode::BAD_REQUEST, "«scale»"),
         ("id=1002&format=png", StatusCode::BAD_REQUEST, "desconocido"),
         ("id=1002&id=1003", StatusCode::BAD_REQUEST, "repetido"),
+        ("id=1002&accion=correr", StatusCode::BAD_REQUEST, "«accion»"),
+        (
+            "id=1002&velocidad=5",
+            StatusCode::BAD_REQUEST,
+            "«velocidad»",
+        ),
+        (
+            "id=1002&velocidad=2000",
+            StatusCode::BAD_REQUEST,
+            "«velocidad»",
+        ),
         ("id=1999", StatusCode::NOT_FOUND, "no está en el cliente"),
         ("id=1288", StatusCode::UNPROCESSABLE_ENTITY, "modelo 3D"),
         ("id=1003", StatusCode::INTERNAL_SERVER_ERROR, "monstruo"),

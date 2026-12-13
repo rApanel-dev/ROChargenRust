@@ -341,8 +341,9 @@ el cliente no tiene esa imagen; `500` si el BMP está dañado.
 
 ## Parámetros de `/mob`
 
-Un GIF animado del monstruo de pie (su animación de espera), recortado a su
-contenido y sin sombra. El sprite sale de las tablas del cliente
+Un GIF animado del monstruo, de pie (su animación de espera) o caminando, recortado a su
+contenido y sin sombra. Los monstruos semitransparentes (fantasmas como
+Seyren) salen opacos: el GIF no tiene transparencia parcial. El sprite sale de las tablas del cliente
 (`npcidentity.lub` y `jobname.lub`, en texto o compiladas) y se busca en
 `data\sprite\몬스터\` y, si no está, en `data\sprite\npc\`.
 
@@ -351,6 +352,8 @@ contenido y sin sombra. El sprite sale de las tablas del cliente
 | `id` | número, **obligatorio** | ID del monstruo en rAthena (por ejemplo `1002`, Poring) |
 | `direccion` | `0`-`7` (por defecto `0`, de frente) | Hacia dónde mira |
 | `scale` | `1`-`4` | |
+| `accion` | `espera` (por defecto), `caminar` o `auto` | `espera`: de pie, como lo ve el jugador cuando el monstruo está quieto. `caminar`: la animación de caminar. `auto`: camina solo si su espera tiene un único fotograma (el monstruo se vería inmóvil); si no, queda de pie. Si el sprite no tiene animación de caminar, sale de pie |
+| `velocidad` | `20`-`1000` | La velocidad del monstruo en rAthena (`WalkSpeed` de `mob_db.yml`, 150 = normal). Al caminar, ajusta la demora de cada fotograma como lo hace el cliente: 300 camina el doble de lento que 150. Sin ella se usa la demora del sprite. En la espera no cuenta |
 
 Respuestas: `200` con el GIF; `304`; `400` parámetros inválidos; `404` si el ID
 no está en `jobname.lub` o su sprite no está en el cliente; `422` si el

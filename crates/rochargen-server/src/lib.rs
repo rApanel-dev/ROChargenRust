@@ -501,8 +501,15 @@ fn produce_item(chargen: &Chargen, req: &ItemRequest) -> Result<Vec<u8>, Failure
 fn produce_mob(chargen: &Chargen, req: &MobRequest) -> Result<Vec<u8>, Failure> {
     let io = |e: std::io::Error| Failure::Internal(e.to_string());
     let anim = chargen
-        .animate_monster(req.id, req.direction, Canvas::Crop)
+        .animate_monster_as(
+            req.id,
+            req.direction,
+            req.motion,
+            req.walk_speed,
+            Canvas::Crop,
+        )
         .map_err(format_failure)?;
+    let anim = output::opaque_animation(&anim);
     output::encode_gif(&output::scale_animation(&anim, req.scale)).map_err(io)
 }
 
