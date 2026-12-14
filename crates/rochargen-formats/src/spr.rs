@@ -9,6 +9,8 @@
 //! - Imágenes RGBA: ancho, alto y 4 bytes por píxel (A, B, G, R), de abajo
 //!   hacia arriba.
 //! - Desde la 1.1, la paleta (1024 bytes) al final del archivo.
+//!   Algunos sprites hechos con herramientas de terceros que solo traen
+//!   imágenes RGBA la omiten: el cliente no la necesita y aquí es opcional.
 
 use crate::error::{format_error, Error, Result};
 use crate::pal::{Palette, PALETTE_SIZE};
@@ -85,7 +87,16 @@ impl Sprite {
         let indexed_count = r.u16()? as usize;
         let rgba_count = if v >= 0x0200 { r.u16()? as usize } else { 0 };
 
-        let palette_len = if v >= 0x0101 { PALETTE_SIZE } else { 0 };
+        let mut palette_len = if v >= 0x0101 { PALETTE_SIZE } else { 0 };
+        // Sin imágenes con paleta, la paleta no se usa y algunos sprites de
+        // terceros no la traen: se omite si las imágenes RGBA llegan justo al
+        // final del archivo.
+        if palette_len > 0
+            && indexed_count == 0
+            && rgba_end(data, r.pos(), rgba_count) == Some(data.len())
+        {
+            palette_len = 0;
+        }
         if data.len() < r.pos() + palette_len {
             return Err(format_error("SPR", "falta la paleta al final del archivo"));
         }
@@ -176,6 +187,21 @@ impl Sprite {
     }
 }
 
+/// Dónde terminan `count` imágenes RGBA que empiezan en `pos`, o `None` si no
+/// caben en `data`.
+fn rgba_end(data: &[u8], mut pos: usize, count: usize) -> Option<usize> {
+    for _ in 0..count {
+        let cab = data.get(pos..pos + 4)?;
+        let w = usize::from(u16::from_le_bytes([cab[0], cab[1]]));
+        let h = usize::from(u16::from_le_bytes([cab[2], cab[3]]));
+        pos = pos.checked_add(4 + w * h * 4)?;
+        if pos > data.len() {
+            return None;
+        }
+    }
+    Some(pos)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -220,6 +246,40 @@ pub(crate) mod tests {
         let rgba = spr.image(1, None).unwrap();
         assert_eq!(rgba.pixels, [1, 2, 3, 128, 10, 20, 30, 255]); // volteada a arriba-abajo
         assert!(spr.image(2, None).is_none());
+    }
+
+    /// SPR 2.1 solo RGBA (una imagen 1×2), con o sin la paleta al final.
+    fn build_spr_rgba(con_paleta: bool) -> Vec<u8> {
+        let mut d = b"SP".to_vec();
+        d.extend_from_slice(&[1, 2]); // 2.1
+        d.extend_from_slice(&0u16.to_le_bytes()); // sin imágenes con paleta
+        d.extend_from_slice(&1u16.to_le_bytes()); // RGBA
+        d.extend_from_slice(&1u16.to_le_bytes());
+        d.extend_from_slice(&2u16.to_le_bytes());
+        d.extend_from_slice(&[255, 30, 20, 10]);
+        d.extend_from_slice(&[128, 3, 2, 1]);
+        if con_paleta {
+            d.extend_from_slice(&vec![0u8; PALETTE_SIZE]);
+        }
+        d
+    }
+
+    #[test]
+    fn lee_sprite_solo_rgba_sin_paleta() {
+        for con_paleta in [true, false] {
+            let spr = Sprite::parse(&build_spr_rgba(con_paleta)).unwrap();
+            assert_eq!(spr.frame_count(), 1);
+            assert_eq!(spr.palette.is_some(), con_paleta);
+            let img = spr.image(0, None).unwrap();
+            assert_eq!(img.pixels, [1, 2, 3, 128, 10, 20, 30, 255]);
+        }
+    }
+
+    #[test]
+    fn con_imagenes_de_paleta_la_paleta_sigue_siendo_obligatoria() {
+        let mut d = build_spr();
+        d.truncate(d.len() - PALETTE_SIZE);
+        assert!(Sprite::parse(&d).is_err());
     }
 
     #[test]
