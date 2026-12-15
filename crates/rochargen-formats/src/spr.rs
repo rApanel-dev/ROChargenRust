@@ -88,12 +88,13 @@ impl Sprite {
         let rgba_count = if v >= 0x0200 { r.u16()? as usize } else { 0 };
 
         let mut palette_len = if v >= 0x0101 { PALETTE_SIZE } else { 0 };
-        // Sin imágenes con paleta, la paleta no se usa y algunos sprites de
-        // terceros no la traen: se omite si las imágenes RGBA llegan justo al
-        // final del archivo.
+        // Sin imágenes con paleta, la paleta no se usa: algunos sprites no la
+        // traen o la traen cortada (`소년모로크수하`, oficial). Se omite si tras
+        // las imágenes RGBA queda menos de una paleta completa.
         if palette_len > 0
             && indexed_count == 0
-            && rgba_end(data, r.pos(), rgba_count) == Some(data.len())
+            && rgba_end(data, r.pos(), rgba_count)
+                .is_some_and(|end| data.len() - end < PALETTE_SIZE)
         {
             palette_len = 0;
         }
@@ -248,8 +249,9 @@ pub(crate) mod tests {
         assert!(spr.image(2, None).is_none());
     }
 
-    /// SPR 2.1 solo RGBA (una imagen 1×2), con o sin la paleta al final.
-    fn build_spr_rgba(con_paleta: bool) -> Vec<u8> {
+    /// SPR 2.1 solo RGBA (una imagen 1×2), con `paleta` bytes de paleta al
+    /// final (completa, cortada o ninguna).
+    fn build_spr_rgba(paleta: usize) -> Vec<u8> {
         let mut d = b"SP".to_vec();
         d.extend_from_slice(&[1, 2]); // 2.1
         d.extend_from_slice(&0u16.to_le_bytes()); // sin imágenes con paleta
@@ -258,18 +260,16 @@ pub(crate) mod tests {
         d.extend_from_slice(&2u16.to_le_bytes());
         d.extend_from_slice(&[255, 30, 20, 10]);
         d.extend_from_slice(&[128, 3, 2, 1]);
-        if con_paleta {
-            d.extend_from_slice(&vec![0u8; PALETTE_SIZE]);
-        }
+        d.extend_from_slice(&vec![0u8; paleta]);
         d
     }
 
     #[test]
     fn lee_sprite_solo_rgba_sin_paleta() {
-        for con_paleta in [true, false] {
-            let spr = Sprite::parse(&build_spr_rgba(con_paleta)).unwrap();
+        for paleta in [PALETTE_SIZE, 0, 822] {
+            let spr = Sprite::parse(&build_spr_rgba(paleta)).unwrap();
             assert_eq!(spr.frame_count(), 1);
-            assert_eq!(spr.palette.is_some(), con_paleta);
+            assert_eq!(spr.palette.is_some(), paleta == PALETTE_SIZE);
             let img = spr.image(0, None).unwrap();
             assert_eq!(img.pixels, [1, 2, 3, 128, 10, 20, 30, 255]);
         }

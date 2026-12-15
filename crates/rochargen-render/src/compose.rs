@@ -371,7 +371,12 @@ impl Chargen {
 
     /// Una parte, desde la caché o leída del cliente.
     fn part(&self, base: &str, palette: Option<String>) -> Result<Arc<Part>> {
-        let key = format!("{base}|{}", palette.as_deref().unwrap_or(""));
+        self.part_from(base, &format!("{base}.spr"), palette)
+    }
+
+    /// Una parte con el `.act` de `base` y el sprite `spr`.
+    fn part_from(&self, base: &str, spr: &str, palette: Option<String>) -> Result<Arc<Part>> {
+        let key = format!("{base}|{spr}|{}", palette.as_deref().unwrap_or(""));
         if let Ok(mut c) = self.parts.lock() {
             c.tick += 1;
             let tick = c.tick;
@@ -380,7 +385,7 @@ impl Chargen {
                 return Ok(Arc::clone(part));
             }
         }
-        let part = Arc::new(self.read_part(base, palette)?);
+        let part = Arc::new(self.read_part(base, spr, palette)?);
         if let Ok(mut c) = self.parts.lock() {
             if c.capacity > 0 {
                 if c.map.len() >= c.capacity {
@@ -400,8 +405,8 @@ impl Chargen {
         Ok(part)
     }
 
-    fn read_part(&self, base: &str, palette: Option<String>) -> Result<Part> {
-        let sprite = Sprite::parse(&self.client.read(&format!("{base}.spr"))?)?;
+    fn read_part(&self, base: &str, spr: &str, palette: Option<String>) -> Result<Part> {
+        let sprite = Sprite::parse(&self.client.read(spr)?)?;
         let act = Act::parse(&self.client.read(&format!("{base}.act"))?)?;
         let palette = match palette {
             Some(path) if self.client.exists(&path) => {
@@ -422,6 +427,36 @@ impl Chargen {
             return Ok(None);
         };
         match self.part(&base, None) {
+            Ok(part) => Ok(Some(part)),
+            Err(Error::NotFound(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// La capa de una clase. Las capas nuevas de Gravity traen un solo
+    /// `.spr` común en la carpeta de la capa (`<capa>_doram.spr` para los
+    /// Doram) y un `.act` por clase: si falta el `.spr` de la clase, se usa
+    /// el común.
+    fn robe_part(
+        &self,
+        name: &str,
+        job: &str,
+        s: &str,
+        race: jobs::Race,
+    ) -> Result<Option<Arc<Part>>> {
+        let base = format!("data\\sprite\\로브\\{name}\\{s}\\{job}_{s}");
+        let own = format!("{base}.spr");
+        let spr = if self.client.exists(&own) {
+            own
+        } else {
+            let suffix = if race == jobs::Race::Doram {
+                "_doram"
+            } else {
+                ""
+            };
+            format!("data\\sprite\\로브\\{name}\\{name}{suffix}.spr")
+        };
+        match self.part_from(&base, &spr, None) {
             Ok(part) => Ok(Some(part)),
             Err(Error::NotFound(_)) => Ok(None),
             Err(e) => Err(e),
@@ -604,12 +639,13 @@ impl Chargen {
                 }
             }
         }
-        let robe = self.optional_part(
-            (a.robe > 0 && !a.head_only)
-                .then(|| self.tables.robe(a.robe))
-                .flatten()
-                .map(|name| format!("data\\sprite\\로브\\{name}\\{s}\\{job}_{s}")),
-        )?;
+        let robe = match (a.robe > 0 && !a.head_only)
+            .then(|| self.tables.robe(a.robe))
+            .flatten()
+        {
+            Some(name) => self.robe_part(name, job, s, race)?,
+            None => None,
+        };
         let shadow = self.optional_part(
             (a.shadow && !a.head_only).then(|| "data\\sprite\\shadow".to_string()),
         )?;
@@ -659,6 +695,11 @@ impl Chargen {
 
         let mut placed = Vec::new();
         let put = |out: &mut Vec<Placed>, part: &Part, action: usize, frame: u32| {
+            // Un accesorio o una capa puede traer acciones sin fotogramas (los
+            // que solo sostienen un efecto): en esa acción no se dibuja.
+            if without_motions(&part.act, action) {
+                return Ok(());
+            }
             let (motion, _) = pick_motion(&part.act, action, frame)?;
             let offset = anchor_offset(body_anchor, motion.anchors.first().copied());
             place(out, part, motion, offset);
@@ -744,6 +785,14 @@ fn pick_motion(act: &Act, action: usize, frame: u32) -> Result<(&Motion, usize)>
     }
     let index = frame as usize % a.motions.len();
     Ok((&a.motions[index], index))
+}
+
+/// ¿La acción (o la de estar parado que la reemplaza) existe sin fotogramas?
+fn without_motions(act: &Act, action: usize) -> bool {
+    act.actions
+        .get(action)
+        .or_else(|| act.actions.get(action % 8))
+        .is_some_and(|a| a.motions.is_empty())
 }
 
 fn anchor_offset(body: Option<Anchor>, part: Option<Anchor>) -> (i32, i32) {
@@ -1333,6 +1382,65 @@ mod tests {
             assert_eq!(tiene(&img, MAGENTA), delante, "dirección {direccion}");
             assert_eq!(tiene(&img, ROJO), !delante, "dirección {direccion}");
         }
+    }
+
+    /// Tablas de capas con la capa 1 = `carpeta`.
+    fn tablas_capa(files: &mut Vec<(String, Vec<u8>)>, carpeta: &str) {
+        files.push((
+            format!("{DATAINFO}spriterobeid.lub"),
+            lua("SPRITE_ROBE_IDs = { ROBE_WINGS = 1 }\n"),
+        ));
+        files.push((
+            format!("{DATAINFO}spriterobename.lub"),
+            lua(&format!(
+                "RobeNameTable = {{ [SPRITE_ROBE_IDs.ROBE_WINGS] = \"{carpeta}\" }}\n"
+            )),
+        ));
+    }
+
+    #[test]
+    fn la_capa_sin_spr_de_la_clase_usa_el_comun() {
+        let mut files = base((0, 0));
+        tablas_capa(&mut files, "c_ice_wing");
+        files.push((
+            "data\\sprite\\로브\\c_ice_wing\\c_ice_wing.spr".into(),
+            spr(MAGENTA),
+        ));
+        files.push((
+            "data\\sprite\\로브\\c_ice_wing\\남\\초보자_남.act".into(),
+            act_n((0, -10), 8),
+        ));
+        let img = generador(files)
+            .render(&Appearance {
+                robe: 1,
+                action: action::STAND,
+                direction: 1,
+                ..Appearance::default()
+            })
+            .unwrap();
+        assert!(tiene(&img, MAGENTA));
+    }
+
+    #[test]
+    fn la_parte_sin_fotogramas_no_impide_dibujar() {
+        let mut files = base((0, 0));
+        tablas_capa(&mut files, "vacia");
+        files.push((
+            "data\\sprite\\로브\\vacia\\남\\초보자_남.spr".into(),
+            spr(MAGENTA),
+        ));
+        files.push((
+            "data\\sprite\\로브\\vacia\\남\\초보자_남.act".into(),
+            act_v(8, |_| 0),
+        ));
+        let img = generador(files)
+            .render(&Appearance {
+                robe: 1,
+                action: action::STAND,
+                ..Appearance::default()
+            })
+            .unwrap();
+        assert!(tiene(&img, ROJO) && !tiene(&img, MAGENTA));
     }
 
     #[test]
