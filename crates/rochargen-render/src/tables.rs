@@ -41,6 +41,9 @@ pub struct Tables {
     weapon_alias: HashMap<i64, i64>,
     robes: HashMap<i64, String>,
     robe_small: HashSet<i64>,
+    /// Capas de `RobeTopLayer` (`spriterobename.lub`): cuando van delante del
+    /// cuerpo, el juego las dibuja también sobre la cabeza y el pelo.
+    robe_top: HashSet<i64>,
     robe_layers: [Option<Table>; 4],
     /// ID de monstruo → nombre de su sprite (`JobNameTable`).
     monsters: HashMap<i64, String>,
@@ -84,6 +87,12 @@ impl Tables {
             &["spriterobeid.lub", "spriterobename.lub"],
         ) {
             t.robes = int_strings(lua.table("RobeNameTable"));
+            t.robe_top = lua
+                .table("RobeTopLayer")
+                .into_iter()
+                .flatten()
+                .filter_map(|(_, v)| v.as_i64())
+                .collect();
             if t.read(client, &mut lua, &SPREDITINFO, &["2dlayerdir_f.lub"]) {
                 let small = lua.get("LAYER_SMALL").and_then(Value::as_i64);
                 t.robe_small = lua
@@ -216,6 +225,12 @@ impl Tables {
             .get(&i64::from(view))
             .map(String::as_str)
             .filter(|s| !s.is_empty())
+    }
+
+    /// ¿La capa está en `RobeTopLayer`? Cuando va delante del cuerpo, se
+    /// dibuja también sobre la cabeza (mochilas, colas, espadas a la espalda).
+    pub fn robe_over_head(&self, view: u32) -> bool {
+        self.robe_top.contains(&i64::from(view))
     }
 
     /// ¿La capa va delante del cuerpo? Las tablas listan los fotogramas en

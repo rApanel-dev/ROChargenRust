@@ -18,7 +18,8 @@
 # en el servidor, le agrega RA_CHARGEN_URL, y si ese rApanel tiene «Archivos
 # GRF» (storage/app/grf), ROChargenRust usa esos GRF primero y cliente/ solo
 # mientras esa carpeta esté vacía. Se puede volver a correr para
-# actualizar o reparar: conserva la configuración. Una instalación anterior
+# actualizar o reparar: conserva la configuración, también la clave cliente
+# (para cambiarla, --cliente o --rapanel). Una instalación anterior
 # (v0.2.x, con /etc/rochargen) se mueve sola a la carpeta nueva.
 #
 # Opciones:
@@ -317,8 +318,18 @@ paso "$(t "Carpeta $DIR" "Folder $DIR")"
 install -d -m 755 "$DIR"
 EXISTE_CONF=0
 [ -f "$CONF" ] && EXISTE_CONF=1
+# Al actualizar, la clave cliente se conserva tal como está (puede apuntar a
+# otras carpetas o ser una lista): solo cambia si se pide con --cliente o
+# --rapanel.
+CONSERVAR_CLIENTE=0
+if [ "$EXISTE_CONF" = 1 ] && [ -z "$CLIENTE_ORIGEN" ] && [ -z "$RAPANEL" ] \
+    && grep -q '^cliente *=' "$CONF"; then
+    CONSERVAR_CLIENTE=1
+fi
 
-if [ -n "$CLIENTE_ORIGEN" ]; then
+if [ "$CONSERVAR_CLIENTE" = 1 ]; then
+    ok "$(t 'Cliente conservado:' 'Client kept:') $(grep -m1 '^cliente *=' "$CONF")"
+elif [ -n "$CLIENTE_ORIGEN" ]; then
     CLIENTE_ORIGEN="${CLIENTE_ORIGEN%/}"
     tiene_data_ini "$CLIENTE_ORIGEN" || falla "$(t "$CLIENTE_ORIGEN no tiene DATA.INI ni data.grf." "$CLIENTE_ORIGEN has no DATA.INI or data.grf.")"
     if [ -L "$CLIENTE" ] || [ ! -e "$CLIENTE" ]; then
@@ -368,8 +379,9 @@ elif ! tiene_data_ini "$CLIENTE"; then
         falla "$(t "Falta el cliente en $CLIENTE (la carpeta ya está creada)." "The client is missing in $CLIENTE (the folder is ready).")"
     fi
 fi
-tiene_data_ini "$CLIENTE" || con_cliente_rapanel || falla "$(t "$CLIENTE no tiene DATA.INI ni data.grf." "$CLIENTE has no DATA.INI or data.grf.")"
-if [ -n "$RAPANEL_GRF" ]; then
+[ "$CONSERVAR_CLIENTE" = 1 ] || tiene_data_ini "$CLIENTE" || con_cliente_rapanel \
+    || falla "$(t "$CLIENTE no tiene DATA.INI ni data.grf." "$CLIENTE has no DATA.INI or data.grf.")"
+if [ -n "$RAPANEL_GRF" ] && [ "$CONSERVAR_CLIENTE" = 0 ]; then
     if con_cliente_rapanel; then
         ok "$(t "Se usan los Archivos GRF de rApanel: $RAPANEL_GRF" "rApanel's GRF files are used: $RAPANEL_GRF")"
     else
@@ -378,7 +390,7 @@ if [ -n "$RAPANEL_GRF" ]; then
 fi
 if [ -L "$CLIENTE" ]; then
     ok "$(t "cliente/ → $(readlink "$CLIENTE") (enlace)" "cliente/ → $(readlink "$CLIENTE") (link)")"
-else
+elif [ -d "$CLIENTE" ]; then
     [ -f "$CLIENTE/LEEME.txt" ] || { leeme_cliente "$SERVICIO" "$DIR" > "$CLIENTE/LEEME.txt"; chmod 644 "$CLIENTE/LEEME.txt"; }
 fi
 # El servicio corre con un usuario sin permisos: todo debe ser legible por cualquiera.
@@ -418,8 +430,10 @@ paso "$(t 'Instalando' 'Installing')"
 install -m 755 "$TMP/rochargen-linux-x86_64" "$BIN"
 ok "$BIN"
 if [ "$EXISTE_CONF" = 1 ]; then
-    # Se conserva el archivo; solo se ajustan el cliente y el puerto.
-    sed -i -e "s|^cliente *=.*|$CLIENTE_TOML|" -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" "$CONF"
+    # Se conserva el archivo; solo se ajustan el puerto y, si se pidió con
+    # --cliente o --rapanel, el cliente.
+    [ "$CONSERVAR_CLIENTE" = 1 ] || sed -i -e "s|^cliente *=.*|$CLIENTE_TOML|" "$CONF"
+    sed -i -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" "$CONF"
     ok "$CONF ($(t 'conservado' 'kept'))"
 else
     sed -e "s|^cliente *=.*|$CLIENTE_TOML|" -e "s|^escuchar *=.*|escuchar = \"127.0.0.1:$PUERTO\"|" \

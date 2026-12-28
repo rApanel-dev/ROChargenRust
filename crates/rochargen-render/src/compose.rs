@@ -22,7 +22,10 @@
 //!
 //! **Poses quietas:** en «parado» y «sentado» los fotogramas del ACT no son
 //! una animación, sino hacia dónde mira la cabeza (al frente o a cada lado).
-//! Por eso esas poses usan [`Appearance::head_direction`] y no se animan.
+//! Por eso esas poses usan [`Appearance::head_direction`] y el cuerpo no se
+//! anima. Los accesorios de cabeza sí, como en el cliente: si su acción trae
+//! más de un fotograma por dirección de la cabeza, se reparten en tres grupos
+//! y el de la dirección actual se repite en bucle con su propia demora.
 //!
 //! **Lienzo:** [`Canvas::Crop`] recorta al contenido; [`Canvas::Fixed`] deja
 //! los pies siempre en el mismo punto, para que varias figuras (un podio)
@@ -472,19 +475,41 @@ impl Chargen {
     pub fn render_on(&self, a: &Appearance, canvas: Canvas) -> Result<Image> {
         canvas.check()?;
         let loaded = self.load(a)?;
-        let layers = self.layers(&loaded, a, a.still_frame())?;
+        let layers = self.layers(&loaded, a, a.still_frame(), 0)?;
         Ok(draw_all(&[layers], canvas).remove(0))
     }
 
     /// Dibuja todos los fotogramas de la acción, con sus demoras (las del
-    /// ACT del cuerpo) y un lienzo común. Las poses quietas dan un solo
-    /// fotograma.
+    /// ACT del cuerpo) y un lienzo común. En las poses quietas el cuerpo no se
+    /// mueve: la animación es la de los accesorios animados (la del más largo,
+    /// con su demora) o, si no hay ninguno, un solo fotograma.
     pub fn animate(&self, a: &Appearance, canvas: Canvas) -> Result<Animation> {
         canvas.check()?;
         let loaded = self.load(a)?;
-        let (frames, delay) = if action::is_still(a.action) {
-            (vec![a.still_frame()], 0.0)
-        } else {
+        if action::is_still(a.action) {
+            let mut count = 1;
+            let mut delay = 0.0;
+            for part in std::iter::once(&loaded.head).chain(loaded.gears.iter()) {
+                if let Some(act) = act_action(&part.act, loaded.action) {
+                    let per = still_group(act.motions.len());
+                    if per > count {
+                        count = per;
+                        delay = act.delay_ms;
+                    }
+                }
+            }
+            let count = count.clamp(1, MAX_FRAMES) as u32;
+            let sets = (0..count)
+                .map(|tick| self.layers(&loaded, a, a.still_frame(), tick))
+                .collect::<Result<Vec<_>>>()?;
+            let images = draw_all(&sets, canvas);
+            let delay = if count > 1 { delay_ms(delay) } else { 0 };
+            return Ok(Animation {
+                delays_ms: vec![delay; images.len()],
+                frames: images,
+            });
+        }
+        let (frames, delay): (Vec<u32>, f32) = {
             let act = &loaded.body.act;
             let body = act
                 .actions
@@ -496,7 +521,7 @@ impl Chargen {
         };
         let sets = frames
             .iter()
-            .map(|&f| self.layers(&loaded, a, f))
+            .map(|&f| self.layers(&loaded, a, f, f))
             .collect::<Result<Vec<_>>>()?;
         let images = draw_all(&sets, canvas);
         let delay = delay_ms(delay);
@@ -671,9 +696,26 @@ impl Chargen {
         })
     }
 
-    /// Las capas de un fotograma, en orden de dibujo.
-    fn layers(&self, l: &Loaded, a: &Appearance, frame: u32) -> Result<Vec<Placed>> {
+    /// Las capas de un fotograma, en orden de dibujo. `tick` es el paso de la
+    /// animación de los accesorios en las poses quietas (ahí `frame` es la
+    /// dirección de la cabeza); en las demás poses no se usa.
+    fn layers(&self, l: &Loaded, a: &Appearance, frame: u32, tick: u32) -> Result<Vec<Placed>> {
         let action = l.action;
+        let still = action::is_still(a.action);
+        // Fotograma de la cabeza o de un accesorio: en las poses quietas, el
+        // del grupo de la dirección de la cabeza, que avanza con `tick`.
+        let head_frame = |part: &Part| -> u32 {
+            if !still {
+                return frame;
+            }
+            let n = act_action(&part.act, action).map_or(0, |x| x.motions.len());
+            let per = still_group(n) as u32;
+            if per <= 1 {
+                return frame;
+            }
+            let dir = frame.min(n as u32 - 1);
+            (tick % per + per * dir) % n as u32
+        };
         let (body_motion, body_frame) = pick_motion(&l.body.act, action, frame)?;
         let body_anchor = body_motion.anchors.first().copied();
 
@@ -692,6 +734,8 @@ impl Chargen {
         let robe_on_top =
             self.tables
                 .robe_on_top(a.robe, a.sex == Sex::Female, a.job, action, body_frame);
+        // Las de `RobeTopLayer`, cuando van delante, quedan sobre la cabeza y el pelo.
+        let robe_over_head = robe_on_top && self.tables.robe_over_head(a.robe);
 
         let mut placed = Vec::new();
         let put = |out: &mut Vec<Placed>, part: &Part, action: usize, frame: u32| {
@@ -710,7 +754,7 @@ impl Chargen {
         // Solo la cabeza: en su lugar sobre el cuerpo (que no se dibuja).
         if a.head_only {
             for p in heads {
-                put(&mut placed, p, action, frame)?;
+                put(&mut placed, p, action, head_frame(p))?;
             }
             return Ok(placed);
         }
@@ -726,17 +770,20 @@ impl Chargen {
         }
         if head_behind {
             for p in heads.clone() {
-                put(&mut placed, p, action, frame)?;
+                put(&mut placed, p, action, head_frame(p))?;
             }
         }
         place(&mut placed, &l.body, body_motion, (0, 0));
-        if let Some(p) = l.robe.as_ref().filter(|_| robe_on_top) {
+        if let Some(p) = l.robe.as_ref().filter(|_| robe_on_top && !robe_over_head) {
             put(&mut placed, p, action, frame)?;
         }
         if !head_behind {
             for p in heads {
-                put(&mut placed, p, action, frame)?;
+                put(&mut placed, p, action, head_frame(p))?;
             }
+        }
+        if let Some(p) = l.robe.as_ref().filter(|_| robe_over_head) {
+            put(&mut placed, p, action, frame)?;
         }
         if let Some(p) = &l.weapon {
             put(&mut placed, p, action, frame)?;
@@ -785,6 +832,19 @@ fn pick_motion(act: &Act, action: usize, frame: u32) -> Result<(&Motion, usize)>
     }
     let index = frame as usize % a.motions.len();
     Ok((&a.motions[index], index))
+}
+
+/// La acción del ACT (o la de estar parado en la misma dirección, si no la trae).
+fn act_action(act: &Act, action: usize) -> Option<&rochargen_formats::act::Action> {
+    act.actions
+        .get(action)
+        .or_else(|| act.actions.get(action % 8))
+}
+
+/// Fotogramas por dirección de la cabeza en una pose quieta: el cliente
+/// reparte la acción en tres grupos (al frente y a cada lado).
+fn still_group(motions: usize) -> usize {
+    (motions / 3).max(1)
 }
 
 /// ¿La acción (o la de estar parado que la reemplaza) existe sin fotogramas?
@@ -1384,6 +1444,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn la_capa_de_robe_top_layer_va_sobre_la_cabeza() {
+        // Cabeza con el mismo anclaje que el cuerpo: tapa la capa.
+        let render = |top_layer: &str, direccion: u8| {
+            let mut files = base((0, -10));
+            files.push((
+                format!("{DATAINFO}spriterobeid.lub"),
+                lua("SPRITE_ROBE_IDs = { ROBE_WINGS = 1 }\n"),
+            ));
+            files.push((
+                format!("{DATAINFO}spriterobename.lub"),
+                lua(&format!(
+                    "RobeNameTable = {{ [SPRITE_ROBE_IDs.ROBE_WINGS] = \"천사날개\" }}\n\
+                     RobeTopLayer = {{ {top_layer} }}\n"
+                )),
+            ));
+            // Detrás del cuerpo solo en la acción 0, fotograma 0 (dirección 0).
+            files.push((
+                format!("{SPREDITINFO}_new_biglayerdir_male.lub"),
+                lua("_New_BigLayerDir_M = { [0] = { [0] = { 0 } } }\n"),
+            ));
+            parte(
+                &mut files,
+                "data\\sprite\\로브\\천사날개\\남\\초보자_남",
+                MAGENTA,
+            );
+            generador(files)
+                .render(&Appearance {
+                    robe: 1,
+                    action: action::STAND,
+                    direction: direccion,
+                    ..Appearance::default()
+                })
+                .unwrap()
+        };
+        // Sin RobeTopLayer, la cabeza tapa la capa; con ella, la capa queda encima.
+        let normal = render("", 1);
+        assert!(tiene(&normal, AZUL) && !tiene(&normal, MAGENTA));
+        let encima = render("SPRITE_ROBE_IDs.ROBE_WINGS", 1);
+        assert!(tiene(&encima, MAGENTA) && !tiene(&encima, AZUL));
+        // Cuando la capa va detrás del cuerpo, sigue detrás aunque esté en la lista.
+        let detras = render("SPRITE_ROBE_IDs.ROBE_WINGS", 0);
+        assert!(!tiene(&detras, MAGENTA));
+    }
+
     /// Tablas de capas con la capa 1 = `carpeta`.
     fn tablas_capa(files: &mut Vec<(String, Vec<u8>)>, carpeta: &str) {
         files.push((
@@ -1956,5 +2061,73 @@ mod tests {
             .iter()
             .any(|w| w.starts_with("npcidentity.lub")));
         assert!(g.render(&Appearance::default()).is_ok());
+    }
+    /// Accesorio de cabeza (vista 1) con `m` fotogramas en cada acción; en el
+    /// fotograma `k` va en (`k × 3`, 0). Cuerpo y cabeza quietos (1 fotograma).
+    fn base_con_accesorio(m: u32) -> Vec<(String, Vec<u8>)> {
+        let mut files = base((0, 0));
+        files.push((
+            format!("{DATAINFO}accessoryid.lub"),
+            lua("ACCESSORY_IDs = { ACCESSORY_PRUEBA = 1 }\n"),
+        ));
+        files.push((
+            format!("{DATAINFO}accname.lub"),
+            lua("AccNameTable = { [ACCESSORY_IDs.ACCESSORY_PRUEBA] = \"_prueba\" }\n"),
+        ));
+        files.push((
+            "data\\sprite\\악세사리\\남\\남_prueba.spr".into(),
+            spr(VERDE),
+        ));
+        files.push((
+            "data\\sprite\\악세사리\\남\\남_prueba.act".into(),
+            act_m((0, -10), 8, m, 3),
+        ));
+        files
+    }
+
+    #[test]
+    fn en_las_poses_quietas_los_accesorios_animados_se_mueven() {
+        // 12 fotogramas = 4 por dirección de la cabeza: el grupo de la
+        // dirección 1 (fotogramas 4 a 7) se repite con la demora del accesorio.
+        let g = generador(base_con_accesorio(12));
+        let quieto = Appearance {
+            action: action::STAND,
+            head_direction: 1,
+            head_top: 1,
+            ..Appearance::default()
+        };
+        let lienzo = Canvas::Fixed {
+            width: 80,
+            height: 40,
+            feet_x: 10,
+            feet_y: 30,
+        };
+        let anim = g.animate(&quieto, lienzo).unwrap();
+        assert_eq!(anim.frames.len(), 4);
+        assert_eq!(anim.delays_ms, vec![100; 4]);
+        let columna = |img: &Image| {
+            (0..img.width).find(|&x| {
+                (0..img.height).any(|y| {
+                    let i = ((y * img.width + x) * 4) as usize;
+                    img.pixels[i..i + 3] == VERDE && img.pixels[i + 3] == 255
+                })
+            })
+        };
+        let cols: Vec<u32> = anim.frames.iter().map(|f| columna(f).unwrap()).collect();
+        // Fotogramas 4 a 7 del accesorio: 12, 15, 18 y 21 px a la derecha del
+        // origen (x = 10); el sprite de 2 px va centrado, 1 px a la izquierda.
+        assert_eq!(cols, vec![9 + 12, 9 + 15, 9 + 18, 9 + 21]);
+    }
+
+    #[test]
+    fn en_las_poses_quietas_un_accesorio_de_tres_fotogramas_sigue_quieto() {
+        let g = generador(base_con_accesorio(3));
+        let quieto = Appearance {
+            action: action::STAND,
+            head_top: 1,
+            ..Appearance::default()
+        };
+        let anim = g.animate(&quieto, Canvas::Crop).unwrap();
+        assert_eq!(anim.frames.len(), 1);
     }
 }
